@@ -1,0 +1,9 @@
+{
+ "id": "data/tinystories",
+ "kind": "data",
+ "producer": "external",
+ "file": "TinyStories-train.txt",
+ "sha256": "c5cf5e22ff13614e830afbe61a99fbcbe8bcb7dd72252b989fa1117a368d401f",
+ "bytes": 1924281556,
+ "source": "TinyStories-train.txt of the Hugging Face dataset roneneldan/TinyStories; download it to D/tinystories/."
+}

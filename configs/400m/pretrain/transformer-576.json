@@ -1,0 +1,172 @@
+{
+ "id": "pretrain/transformer-576",
+ "kind": "pretrain",
+ "data": "@data:slimpajama-15b",
+ "config": {
+  "checkpoint_every": 100,
+  "context": 576,
+  "data_order": "stored",
+  "family": "language",
+  "global_batch_tokens": 524288,
+  "grad_checkpoint": true,
+  "max_steps": null,
+  "micro_batch_size": 4,
+  "model": {
+   "architecture": "transformer",
+   "reader": {
+    "attention_mode": "standard",
+    "attention_multiplier": 1.0,
+    "attention_window": 576,
+    "d_ff": 3616,
+    "d_model": 1024,
+    "dropout": 0.1,
+    "input_conv_width": 0,
+    "max_seq_len": 576,
+    "n_heads": 4,
+    "n_layers": 24,
+    "rope_theta": 10000.0,
+    "vocab_size": 32000
+   }
+  },
+  "optimizer": {
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "clip_norm": 1.0,
+   "decay": "hf_trainer",
+   "eps": 1e-08,
+   "lr": 0.0004,
+   "min_lr_ratio": 0.0,
+   "warmup_steps": 1000,
+   "weight_decay": 0.01
+  },
+  "precision": "bfloat16",
+  "protocol": {
+   "attention_budget": {
+    "includes_current": true,
+    "keys_per_query": 576,
+    "policy": "fixed_causal_sliding_window",
+    "sequence_context_separate": true
+   },
+   "budget_unit": "content_tokens",
+   "content_counting": "Exclude every BOS/EOS token ID from budget; keep those tokens in the training loss",
+   "document_bos": true,
+   "document_eos": true,
+   "pretraining_seed": 100,
+   "recovery_variant": "not_applicable",
+   "source_is_reupload": true,
+   "source_original": "cerebras/SlimPajama-627B",
+   "ssa_decay_epoch_examples": 8192,
+   "ssa_distillation_packed_lm": "zero-mass gate; inactive",
+   "stream": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "dataset": "gmongaras/SlimPajama-627B_Reupload",
+    "dataset_revision": "c34c22dbb10ae6b264a2f357a909d1a537141b36",
+    "seed": 100,
+    "shuffle_buffer": 100000,
+    "skip_documents": 0,
+    "split": "train",
+    "text_field": "text",
+    "tokenizer": "mistralai/Mistral-7B-v0.1",
+    "tokenizer_revision": "27d67f1b5f57dc0953326b2601d68371d40ea8da",
+    "total_content_tokens": 15000000000
+   },
+   "tokenization_deviation": "BOS and EOS per document; released HOLA recipe uses BOS only"
+  },
+  "retain_checkpoints": false,
+  "seed": 100,
+  "soft_fraction": 0.4,
+  "ssa_training": null,
+  "stage": "pretrain",
+  "total_tokens": 15000000000
+ },
+ "resources": {
+  "nproc_per_node": 4,
+  "micro_batch_size": 4
+ },
+ "expect": {
+  "checkpoint_every": 100,
+  "context": 576,
+  "data_order": "stored",
+  "family": "language",
+  "global_batch_tokens": 524288,
+  "grad_checkpoint": true,
+  "max_steps": null,
+  "micro_batch_size": 4,
+  "model": {
+   "architecture": "transformer",
+   "reader": {
+    "attention_mode": "standard",
+    "attention_multiplier": 1.0,
+    "attention_window": 576,
+    "d_ff": 3616,
+    "d_model": 1024,
+    "dropout": 0.1,
+    "input_conv_width": 0,
+    "max_seq_len": 576,
+    "n_heads": 4,
+    "n_layers": 24,
+    "rope_theta": 10000.0,
+    "vocab_size": 32000
+   }
+  },
+  "optimizer": {
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "clip_norm": 1.0,
+   "decay": "hf_trainer",
+   "eps": 1e-08,
+   "lr": 0.0004,
+   "min_lr_ratio": 0.0,
+   "warmup_steps": 1000,
+   "weight_decay": 0.01
+  },
+  "precision": "bfloat16",
+  "protocol": {
+   "attention_budget": {
+    "includes_current": true,
+    "keys_per_query": 576,
+    "policy": "fixed_causal_sliding_window",
+    "sequence_context_separate": true
+   },
+   "budget_unit": "content_tokens",
+   "content_counting": "Exclude every BOS/EOS token ID from budget; keep those tokens in the training loss",
+   "document_bos": true,
+   "document_eos": true,
+   "pretraining_seed": 100,
+   "recovery_variant": "not_applicable",
+   "source_is_reupload": true,
+   "source_original": "cerebras/SlimPajama-627B",
+   "ssa_decay_epoch_examples": 8192,
+   "ssa_distillation_packed_lm": "zero-mass gate; inactive",
+   "stream": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "dataset": "gmongaras/SlimPajama-627B_Reupload",
+    "dataset_revision": "c34c22dbb10ae6b264a2f357a909d1a537141b36",
+    "seed": 100,
+    "shuffle_buffer": 100000,
+    "skip_documents": 0,
+    "split": "train",
+    "text_field": "text",
+    "tokenizer": "mistralai/Mistral-7B-v0.1",
+    "tokenizer_revision": "27d67f1b5f57dc0953326b2601d68371d40ea8da",
+    "total_content_tokens": 15000000000
+   },
+   "tokenization_deviation": "BOS and EOS per document; released HOLA recipe uses BOS only"
+  },
+  "retain_checkpoints": false,
+  "seed": 100,
+  "soft_fraction": 0.4,
+  "ssa_training": null,
+  "stage": "pretrain",
+  "total_tokens": 15000000000,
+  "data": "@data:slimpajama-15b",
+  "wandb": "<wandb>"
+ },
+ "recorded_digest": "b190813281852bd546678d0d2eb4ec12704a76d8813b8b51fb1afda31b91321c"
+}

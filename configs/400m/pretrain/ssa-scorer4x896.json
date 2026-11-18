@@ -1,0 +1,230 @@
+{
+ "id": "pretrain/ssa-scorer4x896",
+ "kind": "pretrain",
+ "data": "@data:slimpajama-15b",
+ "config": {
+  "checkpoint_every": 100,
+  "context": 2048,
+  "data_order": "stored",
+  "family": "language",
+  "global_batch_tokens": 524288,
+  "grad_checkpoint": true,
+  "max_steps": null,
+  "micro_batch_size": 4,
+  "model": {
+   "architecture": "ssa",
+   "reader": {
+    "chunk_size": 16,
+    "d_ff": 2904,
+    "d_model": 1024,
+    "dropout": 0.1,
+    "evict_delay": 0,
+    "evict_mode": "learned",
+    "max_seq_len": 2048,
+    "mem_chunks": 34,
+    "n_heads": 4,
+    "n_layers": 24,
+    "pad_id": 0,
+    "position_mode": "original",
+    "rope_theta": 10000.0,
+    "score_ema": 0.0,
+    "score_norm": false,
+    "seg_bias": true,
+    "ste_temp": 1.0,
+    "vocab_size": 32000,
+    "window_chunks": 1
+   },
+   "scorer": {
+    "age_gain": 0.0,
+    "dim": 896,
+    "layers": 4,
+    "pos_feats": false
+   }
+  },
+  "optimizer": {
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "clip_norm": 1.0,
+   "decay": "hf_trainer",
+   "eps": 1e-08,
+   "lr": 0.0004,
+   "min_lr_ratio": 0.0,
+   "warmup_steps": 1000,
+   "weight_decay": 0.01
+  },
+  "precision": "bfloat16",
+  "protocol": {
+   "architecture_variant": {
+    "name": "ssa-scorer4x896-400m-s100-20261009-r1",
+    "reader_ff_width": 2904,
+    "scorer_layers": 4,
+    "scorer_width": 896,
+    "total_parameters": 399975680
+   },
+   "budget_unit": "content_tokens",
+   "content_counting": "Exclude every BOS/EOS token ID from budget; keep those tokens in the training loss",
+   "document_bos": true,
+   "document_eos": true,
+   "pretraining_seed": 100,
+   "recovery_variant": "off",
+   "source_is_reupload": true,
+   "source_original": "cerebras/SlimPajama-627B",
+   "ssa_decay_epoch_examples": 8192,
+   "ssa_distillation_packed_lm": "zero-mass gate; inactive",
+   "stream": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "dataset": "gmongaras/SlimPajama-627B_Reupload",
+    "dataset_revision": "c34c22dbb10ae6b264a2f357a909d1a537141b36",
+    "seed": 100,
+    "shuffle_buffer": 100000,
+    "skip_documents": 0,
+    "split": "train",
+    "text_field": "text",
+    "tokenizer": "mistralai/Mistral-7B-v0.1",
+    "tokenizer_revision": "27d67f1b5f57dc0953326b2601d68371d40ea8da",
+    "total_content_tokens": 15000000000
+   },
+   "tokenization_deviation": "BOS and EOS per document; released HOLA recipe uses BOS only"
+  },
+  "retain_checkpoints": false,
+  "seed": 100,
+  "soft_fraction": 0.4,
+  "ssa_training": {
+   "detach_scorer_emb": false,
+   "distill_temp": 1.0,
+   "distill_weight": 1.0,
+   "gain_max": 1.0,
+   "ghost_decay": 0.0,
+   "read_ste": true,
+   "recovery": null,
+   "sample_decay": 0.99,
+   "sample_decay_steps": 32,
+   "sample_temp": 1.0,
+   "ste_centered": true,
+   "support": false,
+   "support_mode": "cumulative",
+   "tau_min": 0.05
+  },
+  "stage": "pretrain",
+  "total_tokens": 15000000000
+ },
+ "resources": {
+  "nproc_per_node": 4,
+  "micro_batch_size": 4
+ },
+ "expect": {
+  "checkpoint_every": 100,
+  "context": 2048,
+  "data_order": "stored",
+  "family": "language",
+  "global_batch_tokens": 524288,
+  "grad_checkpoint": true,
+  "max_steps": null,
+  "micro_batch_size": 4,
+  "model": {
+   "architecture": "ssa",
+   "reader": {
+    "chunk_size": 16,
+    "d_ff": 2904,
+    "d_model": 1024,
+    "dropout": 0.1,
+    "evict_delay": 0,
+    "evict_mode": "learned",
+    "max_seq_len": 2048,
+    "mem_chunks": 34,
+    "n_heads": 4,
+    "n_layers": 24,
+    "pad_id": 0,
+    "position_mode": "original",
+    "rope_theta": 10000.0,
+    "score_ema": 0.0,
+    "score_norm": false,
+    "seg_bias": true,
+    "ste_temp": 1.0,
+    "vocab_size": 32000,
+    "window_chunks": 1
+   },
+   "scorer": {
+    "age_gain": 0.0,
+    "dim": 896,
+    "layers": 4,
+    "pos_feats": false
+   }
+  },
+  "optimizer": {
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "clip_norm": 1.0,
+   "decay": "hf_trainer",
+   "eps": 1e-08,
+   "lr": 0.0004,
+   "min_lr_ratio": 0.0,
+   "warmup_steps": 1000,
+   "weight_decay": 0.01
+  },
+  "precision": "bfloat16",
+  "protocol": {
+   "architecture_variant": {
+    "name": "ssa-scorer4x896-400m-s100-20261009-r1",
+    "reader_ff_width": 2904,
+    "scorer_layers": 4,
+    "scorer_width": 896,
+    "total_parameters": 399975680
+   },
+   "budget_unit": "content_tokens",
+   "content_counting": "Exclude every BOS/EOS token ID from budget; keep those tokens in the training loss",
+   "document_bos": true,
+   "document_eos": true,
+   "pretraining_seed": 100,
+   "recovery_variant": "off",
+   "source_is_reupload": true,
+   "source_original": "cerebras/SlimPajama-627B",
+   "ssa_decay_epoch_examples": 8192,
+   "ssa_distillation_packed_lm": "zero-mass gate; inactive",
+   "stream": {
+    "add_bos_token": true,
+    "add_eos_token": true,
+    "dataset": "gmongaras/SlimPajama-627B_Reupload",
+    "dataset_revision": "c34c22dbb10ae6b264a2f357a909d1a537141b36",
+    "seed": 100,
+    "shuffle_buffer": 100000,
+    "skip_documents": 0,
+    "split": "train",
+    "text_field": "text",
+    "tokenizer": "mistralai/Mistral-7B-v0.1",
+    "tokenizer_revision": "27d67f1b5f57dc0953326b2601d68371d40ea8da",
+    "total_content_tokens": 15000000000
+   },
+   "tokenization_deviation": "BOS and EOS per document; released HOLA recipe uses BOS only"
+  },
+  "retain_checkpoints": false,
+  "seed": 100,
+  "soft_fraction": 0.4,
+  "ssa_training": {
+   "detach_scorer_emb": false,
+   "distill_temp": 1.0,
+   "distill_weight": 1.0,
+   "gain_max": 1.0,
+   "ghost_decay": 0.0,
+   "read_ste": true,
+   "recovery": null,
+   "sample_decay": 0.99,
+   "sample_decay_steps": 32,
+   "sample_temp": 1.0,
+   "ste_centered": true,
+   "support": false,
+   "support_mode": "cumulative",
+   "tau_min": 0.05
+  },
+  "stage": "pretrain",
+  "total_tokens": 15000000000,
+  "data": "@data:slimpajama-15b",
+  "wandb": "<wandb>"
+ },
+ "recorded_digest": "0536e1326bd9081f2faca43e846bfa5f7f9ab8366b167c370c885cb304f3830c"
+}

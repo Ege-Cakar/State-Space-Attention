@@ -1,0 +1,15 @@
+[
+ {
+  "context_limit": 8192,
+  "data": "@data:khop-n256/data/validation",
+  "generation_length": "reference_length",
+  "kind": "task",
+  "max_new_tokens": 256,
+  "metric": "khop_whole_sequence_exact",
+  "protocol": {
+   "split": "validation-monitor",
+   "task": "khop"
+  },
+  "skip_special_tokens": false
+ }
+]

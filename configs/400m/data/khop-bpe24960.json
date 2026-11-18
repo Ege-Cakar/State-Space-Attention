@@ -1,0 +1,79 @@
+{
+ "id": "data/khop-bpe24960",
+ "kind": "data",
+ "producer": "bpe24960",
+ "requires": [
+  "data/posttrain-v1",
+  "data/refine-allfresh"
+ ],
+ "priors": [
+  [
+   "pilot_train",
+   "@data:posttrain-v1/data/prepared/khop-n100/train"
+  ],
+  [
+   "validation",
+   "@data:posttrain-v1/data/prepared/khop-n100/validation"
+  ],
+  [
+   "test",
+   "@data:posttrain-v1/data/prepared/khop-n100/test"
+  ],
+  [
+   "pilot_train",
+   "@data:posttrain-v1/data/prepared/khop-n256/train"
+  ],
+  [
+   "validation",
+   "@data:posttrain-v1/data/prepared/khop-n256/validation"
+  ],
+  [
+   "test",
+   "@data:posttrain-v1/data/prepared/khop-n256/test"
+  ],
+  [
+   "pilot_train",
+   "@data:posttrain-v1/data/prepared/khop-n512/train"
+  ],
+  [
+   "validation",
+   "@data:posttrain-v1/data/prepared/khop-n512/validation"
+  ],
+  [
+   "test",
+   "@data:posttrain-v1/data/prepared/khop-n512/test"
+  ],
+  [
+   "pilot_train",
+   "@data:posttrain-v1/data/prepared/khop-n1024/train"
+  ],
+  [
+   "validation",
+   "@data:posttrain-v1/data/prepared/khop-n1024/validation"
+  ],
+  [
+   "test",
+   "@data:posttrain-v1/data/prepared/khop-n1024/test"
+  ],
+  [
+   "refinement_train",
+   "@data:refine-allfresh/data/cells/khop-n100/prepared"
+  ],
+  [
+   "refinement_train",
+   "@data:refine-allfresh/data/cells/khop-n256/prepared"
+  ],
+  [
+   "refinement_train",
+   "@data:refine-allfresh/data/cells/khop-n512/prepared"
+  ],
+  [
+   "refinement_train",
+   "@data:refine-allfresh/data/cells/khop-n1024/prepared"
+  ]
+ ],
+ "about": "Dependency only (no paper table): 24,960 fresh k-hop examples, 6,240 each at N 100/256/512/1,024, hops 0-16, new against every posttrain-v1 and refinement k-hop cell. Its single-token form (khop-atomic/data/joint-s100) is an exclusion input of the N=256 tranches.",
+ "content_digests": {
+  "khop-bpe24960/data/joint-s100": "ce6b3d1db7c45bfce2b0f4e712c11aced4e4a37f41081e0fd78cd8634960b97e"
+ }
+}

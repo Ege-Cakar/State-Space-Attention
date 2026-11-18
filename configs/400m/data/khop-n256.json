@@ -1,0 +1,24 @@
+{
+ "id": "data/khop-n256",
+ "kind": "data",
+ "producer": "n256",
+ "inputs": [
+  "@data:posttrain-v1/data/prepared/khop-n256/train",
+  "@data:posttrain-v1/data/prepared/khop-n256/validation",
+  "@data:posttrain-v1/data/prepared/khop-n256/test",
+  "@data:refine-allfresh/data/cells/khop-n256/prepared",
+  "@data:khop-atomic/data/joint-s100"
+ ],
+ "excluded_sources": 38196,
+ "requires": [
+  "data/posttrain-v1",
+  "data/refine-allfresh",
+  "data/khop-atomic"
+ ],
+ "about": "K-hop N=256, hops 4/8/16 in rotation, one token per symbol: train 28,160 (seed 100), validation 768 (seed 101), test 768 (seed 102), new against the 38,196 distinct N=256 sources of the listed corpora (6,240 + 256 + 500 + 24,960 + 6,240).",
+ "content_digests": {
+  "khop-n256/data/test": "230b2b26e0c3b087c04b511302b154313ef7af6e8d47fefc3a0716ede2c331ea",
+  "khop-n256/data/train": "0945ac22a56c97632f1832959b4ac46d3a46cc3e1b5a044dd50dccce768c085c",
+  "khop-n256/data/validation": "bd3dfdb0eeb85581863c3981677ab207b0481792a26b42ace701466df9cefa1a"
+ }
+}

@@ -1,0 +1,5 @@
+{"id": "L3M", "entry": "experiments/diagnostics/speedbench.py", "args": ["--size", "L3M", "--device", "cuda"]}
+{"id": "25M", "entry": "experiments/diagnostics/speedbench.py", "args": ["--size", "25M", "--device", "cuda"]}
+{"id": "85M", "entry": "experiments/diagnostics/speedbench.py", "args": ["--size", "85M", "--device", "cuda"]}
+{"id": "314M", "entry": "experiments/diagnostics/speedbench.py", "args": ["--size", "314M", "--device", "cuda"]}
+{"id": "1B", "entry": "experiments/diagnostics/speedbench.py", "args": ["--size", "1B", "--device", "cuda"]}

@@ -1,0 +1,12 @@
+{
+ "id": "eval/khop/ssa-frozen/extra880/440",
+ "kind": "eval",
+ "train": "posttrain/khop/ssa-frozen/extra880",
+ "step": 440,
+ "indices": [
+  0
+ ],
+ "sidecars": {
+  "0": "evaluate_with_hops"
+ }
+}

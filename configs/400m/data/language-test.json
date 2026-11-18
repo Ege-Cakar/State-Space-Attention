@@ -1,0 +1,13 @@
+{
+ "id": "data/language-test",
+ "kind": "data",
+ "producer": "posttrain_language",
+ "requires": [
+  "data/slimpajama-15b",
+  "data/posttrain-v1"
+ ],
+ "about": "Held-out SlimPajama: whole documents after the pretraining stream position, at least 1,048,576 tokens.",
+ "content_digests": {
+  "language-test": "b051143ad0aad4e7526681ac71bf76dd8f7badddba5092b21a8ad6b8f5aafd61"
+ }
+}

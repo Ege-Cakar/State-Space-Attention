@@ -1,0 +1,10 @@
+{
+ "id": "eval/pilot/hola/parent",
+ "kind": "eval",
+ "train": "posttrain/pilot/hola",
+ "step": "parent",
+ "indices": [
+  0,
+  1
+ ]
+}

@@ -1,0 +1,20 @@
+{
+ "id": "eval/pretrain/ssa-recovery-on/final",
+ "kind": "eval",
+ "train": "pretrain/ssa-recovery-on",
+ "step": "final",
+ "evaluations": [
+  {
+   "kind": "loss",
+   "corpus": "@data:language-test",
+   "batch_rows": 1,
+   "context": 2048
+  },
+  {
+   "kind": "loss",
+   "corpus": "@data:language-test",
+   "batch_rows": 1,
+   "context": 8192
+  }
+ ]
+}

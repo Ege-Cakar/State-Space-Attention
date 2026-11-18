@@ -1,0 +1,1129 @@
+from __future__ import annotations
+
+import random
+import re
+import string
+import warnings
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import DataConfig, Range, split_sizes
+from .mqar import atomic_mqar
+
+SPECIALS = "_^?=$"
+PAYLOAD = string.digits
+NOISE = string.ascii_lowercase
+FILLER = "x"
+CUES = "DL"    # cued_copy: keep the Digit-needles or the Letter-needles (cue after BOS, restated in the query)
+KHOP_NONE = "~"    # khop: their DOES_NOT_EXIST_CHAR — the k-hop walk ran out of earlier occurrences
+SPLICE_GAP = 2 * 8 + 1    # lm_vt / ruler_vt: minimum DOC-offset distance between statements that must
+                          # not be window-servable — > (w+1 chunks) at the intended C=8/w=1. Doc-offset
+                          # gaps are conservative because insertions only add distance.
+
+
+@dataclass(frozen=True)
+class Example:
+    context: str
+    answer: str
+    sequence: str
+    answer_start: int
+    answer_end: int
+    needles: tuple[str, ...]
+    positions: tuple[int, ...]
+    query: str = ""                              # assoc_recall: the queried key ("" for copy/sum_mod)
+    triggered_positions: tuple[int, ...] = ()    # assoc_recall: context-coord starts of triggered pairs (debug)
+    mask_spans: tuple = ()                       # mqar: SEQUENCE-coord (start, end) supervised spans;
+                                                 # empty = the single answer_start..answer_end span
+    source_offset: int = 1                      # add to positions to index sequence (usually BOS)
+
+
+class Tokenizer:
+    def __init__(self, cfg: DataConfig):
+        from .mkvt_tokens import active, token_names, validate
+        validate(cfg)
+        if cfg.task == "mqar" and cfg.mqar_protocol not in ("character", "zoology"):
+            raise ValueError(f"Unknown MQAR protocol: {cfg.mqar_protocol}")
+        self.atomic = atomic_mqar(cfg)
+        if self.atomic:
+            self.itos = list(range(cfg.mqar_vocab_size))
+            self.stoi = {i: i for i in self.itos}
+            self.pad_id = 0  # Ordinary zero filler remains visible to attention, as in Zoology.
+            return
+        if cfg.task in ("lm_text", "lm_vt", "ruler_vt"):       # fixed printable-ASCII charset
+            self.itos = ["\x00", "\n"] + [chr(i) for i in range(32, 127)]   # (shared across the
+            # lm family, so lm_text pretrains load into lm_vt/ruler_vt finetunes). \x00 = pad,
+            if active(cfg):
+                self.itos += token_names()  # Identical vocabulary/parameter count in all four arms.
+            self.stoi = {c: i for i, c in enumerate(self.itos)}             # unknowns -> space
+            self.pad_id = 0
+            self._unk = self.stoi[" "]
+            return
+        # khop reuses payload_vocab_size as |Sigma| over the NOISE letters (its whole string is
+        # letters; the digit payload slice below is unused), so its bound is the noise alphabet.
+        hi = len(NOISE) if cfg.task in ("khop", "mqar", "ngram_lookup") else len(PAYLOAD)
+        if not 1 <= cfg.payload_vocab_size <= hi:
+            raise ValueError(f"payload_vocab_size must be in [1, {hi}] for task {cfg.task}")
+        payload = PAYLOAD[: cfg.payload_vocab_size]
+        noise = NOISE[: cfg.payload_vocab_size]
+        chars = SPECIALS + FILLER + payload + noise + CUES
+        if cfg.task == "alias_chain":                          # valid marker chars already belong to
+            chars += cfg.alias_marker                          # the noise charset (deduped below)
+        if cfg.task == "khop":                                 # every digit (the hop count is decimal,
+            chars += PAYLOAD + KHOP_NONE                       # so k > payload_vocab_size must encode)
+        if cfg.task == "mqar":                                 # values are digits regardless of the
+            chars += PAYLOAD                                   # key-alphabet size
+        self.itos = list(dict.fromkeys(chars))
+        self.stoi = {c: i for i, c in enumerate(self.itos)}
+        self.pad_id = self.stoi["_"]
+
+    @property
+    def vocab_size(self) -> int:
+        return len(self.itos)
+
+    def encode(self, text) -> list[int]:
+        if hasattr(self, "_unk"):                             # lm_text: tolerate stray unicode
+            return [self.stoi.get(c, self._unk) for c in text]
+        return [self.stoi[c] for c in text]
+
+    def decode(self, ids: list[int]):
+        if self.atomic:
+            return tuple(self.itos[i] for i in ids)
+        return "".join(self.itos[i] for i in ids)
+
+
+CharTokenizer = Tokenizer  # Historical import/checkpoint compatibility.
+
+
+def sample_range(value: Range, rng: random.Random) -> int:
+    return value if isinstance(value, int) else rng.randint(value[0], value[1])
+
+
+def generate_example(cfg: DataConfig, rng: random.Random, split: str = "train") -> Example:
+    if cfg.task == 'lm_vt' and cfg.mkvt_tokenization != 'legacy':
+        raise ValueError('Tokenized MKVT is generated by NeedleDataset, not character Example')
+    if atomic_mqar(cfg):
+        raise ValueError("Atomic MQAR is generated as token tensors by NeedleDataset, not character strings")
+    if cfg.task == "assoc_recall":
+        return _generate_assoc_recall(cfg, rng)
+    if cfg.task == "s_niah":
+        return _generate_s_niah(cfg, rng)
+    if cfg.task == "khop":
+        return _generate_khop(cfg, rng)
+    if cfg.task == "ruler_vt":
+        return _generate_ruler_vt(cfg, rng, split)
+    if cfg.task == "mqar":
+        return _generate_mqar(cfg, rng)
+    if cfg.task == "ngram_lookup":
+        return _generate_ngram_lookup(cfg, rng)
+    if cfg.task == "cued_copy":
+        return _generate_cued_copy(cfg, rng)
+    if cfg.task == "alias_chain":
+        return _generate_alias_chain(cfg, rng)
+    if cfg.task == "lm_text":
+        return _generate_lm_text(cfg, rng, split)
+    if cfg.task == "lm_vt":
+        return _generate_lm_vt(cfg, rng, split)
+    payload = PAYLOAD[: cfg.payload_vocab_size]
+    context_len = sample_range(cfg.context_length, rng)
+    num_needles = sample_range(cfg.num_needles, rng)
+    needle_len = sample_range(cfg.needle_length, rng)
+    if min(context_len, num_needles, needle_len) < 1:
+        raise ValueError("context_length, num_needles, and needle_length must be positive")
+    if num_needles * needle_len > context_len:
+        raise ValueError("num_needles * needle_length must fit inside context_length")
+
+    context = make_haystack(cfg, context_len, payload, rng)
+    placements = []
+    gaps = random_gaps(context_len - num_needles * needle_len, num_needles + 1, rng)
+    start = gaps[0]
+    for i in range(num_needles):
+        needle = "".join(rng.choice(payload) for _ in range(needle_len))
+        placements.append((start, needle))
+        start += needle_len + gaps[i + 1]
+
+    chars = list(context)
+    for start, needle in placements:
+        chars[start : start + needle_len] = needle
+
+    placements.sort()
+    needles = tuple(needle for _, needle in placements)
+    answer = answer_for(cfg, payload, needles)
+    context = "".join(chars)
+    prefix = f"^{context}?="
+    sequence = f"{prefix}{answer}$"
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer), needles, tuple(i for i, _ in placements))
+
+
+_LM_CORPUS: dict[str, list[str]] = {}
+
+
+def _lm_corpus(path: str) -> list[str]:
+    """Documents from a TinyStories-format txt (<|endoftext|> separators), cached per path.
+    Short fragments (< 64 chars) are dropped — they carry no eviction pressure."""
+    if path not in _LM_CORPUS:
+        if not path:
+            raise ValueError("lm_text needs --text-path (TinyStories-format txt)")
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        _LM_CORPUS[path] = [s for s in (d.strip() for d in text.split("<|endoftext|>")) if len(s) >= 64]
+        if not _LM_CORPUS[path]:
+            raise ValueError(f"lm_text corpus at {path} yielded no documents")
+    return _LM_CORPUS[path]
+
+
+_NAME = re.compile(r"\b[A-Z][a-z]+\b")
+
+
+def randomize_names(text: str, rng: random.Random) -> str:
+    """Replace every repeated capitalized word that also occurs mid-sentence (a name, not a
+    sentence opener) with one fresh random name per document, consistently at every occurrence.
+    Predicting the name then requires copying it from earlier context instead of recalling a
+    frequent story name from the prior -- the copy pressure real pretraining corpora carry."""
+    counts, mid = {}, set()
+    for m in _NAME.finditer(text):
+        counts[m.group()] = counts.get(m.group(), 0) + 1
+        before = text[:m.start()].rstrip()
+        if before and before[-1] not in '.!?"':
+            mid.add(m.group())
+    names = [w for w, c in counts.items() if c >= 2 and w in mid]
+    if not names:
+        return text
+    table = {}
+    for w in names:
+        while (new := rng.choice(string.ascii_uppercase) + "".join(
+                rng.choice(string.ascii_lowercase) for _ in range(rng.randint(2, 6)))) in counts or new in table.values():
+            pass
+        table[w] = new
+    return _NAME.sub(lambda m: table.get(m.group(), m.group()), text)
+
+
+def _generate_lm_text(cfg: DataConfig, rng: random.Random, split: str = "train") -> Example:
+    """One document, truncated to the (curriculum-driven) context_length. Loss covers every
+    position after the first — plain char-level LM. No needles: retention metrics are
+    undefined here and the trainers skip them; curriculum gates fall through to
+    force-advance pacing (stage-max-epochs). With cfg.lm_split_docs (the lm_vt language phase)
+    the document is drawn from `split`'s disjoint partition, not the full corpus."""
+    stories = _lm_vt_docs(cfg.text_path, split, cfg.lm_min_doc_chars) if cfg.lm_split_docs else _lm_corpus(cfg.text_path)
+    s = stories[rng.randrange(len(stories))][: sample_range(cfg.context_length, rng)]
+    if cfg.lm_name_randomize and rng.random() < cfg.lm_name_randomize:   # language stages only
+        s = randomize_names(s, rng)
+    return Example(s, s[1:], s, 1, len(s), (), (), source_offset=0)
+
+
+def _lm_vt_docs(path: str, split: str, min_chars: int = 0) -> list[str]:
+    """Doc-DISJOINT pools per split: partition the VAR-free corpus by document index mod 10 — 8 -> val, 9 -> test,
+    else train (mirroring the 0.8/0.1/0.1 example ratios). Without this, every split sampled the
+    whole corpus and val documents leaked into training. `min_chars` (0 = off) drops docs shorter
+    than that AFTER the mod-10 assignment (so the partition — hence disjointness — is stable
+    across lengths); the extrapolation eval sets it = context so every example is truly full-
+    length. Cached per (path, split, min_chars). NOTE: lm_text still samples the full corpus."""
+    key = (path, split, min_chars)
+    if key not in _LM_VT_DOCS:
+        docs = [s for s in _lm_corpus(path) if "VAR " not in s]
+        r = {"train": lambda i: i % 10 < 8, "val": lambda i: i % 10 == 8,
+             "test": lambda i: i % 10 == 9}[split]
+        _LM_VT_DOCS[key] = [s for i, s in enumerate(docs) if r(i) and len(s) >= min_chars]
+        if not _LM_VT_DOCS[key]:
+            raise ValueError(f"lm_vt corpus at {path} has no '{split}' docs >= {min_chars} chars "
+                             "(needs >= 10 VAR-free docs; lower min_chars or context)")
+    return _LM_VT_DOCS[key]
+
+
+_LM_VT_DOCS: dict = {}
+
+
+def _generate_lm_vt(cfg: DataConfig, rng: random.Random, split: str = "train", *, documents=None) -> Example:
+    """RULER-VT over REAL TEXT (the injected-retrieval probe): a corpus document with B
+    variable-tracking chains spliced in as literal statements — root "VAR {name} = {value} . "
+    and rebinds "VAR {lhs} = VAR {rhs} . " — the RULER format itself; at the printable-ASCII
+    lm tokenizer the literal 'VAR ' marker is the findability anchor (docs containing 'VAR '
+    are skipped, so no accidental capture). Chain semantics are alias_chain's exactly: trigger
+    eligibility on the root name's first char, distinct names/values, alias_query "value"
+    (query a root value, answer every chain name in binding order) or "name". Consecutive
+    links of ELIGIBLE chains are spliced > (window+1 chunks) of characters apart, and the
+    queried chain's last link sits at least that far from the document end — the binding hop
+    and the query must cross memory. Loss is task-style (answer positions only), and
+    needle_spans = the queried chain's statements, so retention/oracle/cstar machinery runs
+    unchanged on a natural-text haystack. Intended primarily as a FINETUNE on an lm_text
+    pretrain (same tokenizer, --init-ckpt); from-scratch curriculum works when the chain
+    budget fits the smallest stage."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    t = cfg.trigger_token
+    others = [c for c in letters if c != t]
+    B, K = sample_range(cfg.num_pairs, rng), sample_range(cfg.num_triggered, rng)
+    kl, vl = cfg.key_length, cfg.value_length
+    if not 1 <= K <= B:
+        raise ValueError("num_triggered must satisfy 1 <= K <= num_pairs (chains)")
+    lens = [sample_range(cfg.chain_length, rng) for _ in range(B)]
+
+    def fresh_names(n, first_chars, seen):
+        out = []
+        while len(out) < n:
+            name = rng.choice(first_chars) + "".join(rng.choice(letters) for _ in range(kl - 1))
+            if name not in seen:
+                seen.add(name); out.append(name)
+        return out
+
+    if 10 ** vl < B:
+        raise ValueError("lm_vt needs distinct root values: 10 ** value_length >= num_pairs")
+    seen, seen_vals = set(), set()
+    eligible = set(range(K))
+    chains = []                                               # per chain: (names, statements)
+    for c in range(B):
+        names = fresh_names(1, [t] if c in eligible else others, seen) + \
+                fresh_names(lens[c] - 1, others, seen)
+        while (value := "".join(rng.choice("0123456789") for _ in range(vl))) in seen_vals:
+            pass
+        seen_vals.add(value)
+        stmts = [f"VAR {names[0]} = {value} . "] + \
+                [f"VAR {names[i + 1]} = VAR {names[i]} . " for i in range(lens[c] - 1)]
+        chains.append((names, stmts))
+
+    q = rng.randrange(K) if rng.random() < cfg.query_predictability else rng.randrange(B)
+    names_q, stmts_q = chains[q]
+    if cfg.alias_query == "value":
+        query, answer = stmts_q[0].split(" = ")[1].split(" ")[0], "".join(names_q)
+    else:
+        query, answer = names_q[-1], stmts_q[0].split(" = ")[1].split(" ")[0]
+    tail = len("?" + query + "=" + answer + "$")
+    inj = sum(len(s) for _, ss in chains for s in ss)
+    ctx = sample_range(cfg.context_length, rng)
+    doc_budget = ctx - tail - inj
+    if doc_budget < 4 * sum(lens):                            # a real document, not just splice glue
+        raise ValueError("lm_vt: context_length too small for the chain budget plus a document")
+    stories = _lm_vt_docs(cfg.text_path, split, cfg.lm_min_doc_chars) if documents is None else documents
+    doc = stories[rng.randrange(len(stories))][:doc_budget]
+
+    # Splice slots: one DOC offset per statement, assigned to chains at random; a chain's k-th
+    # slot (by offset order) carries its k-th statement, so causal order holds by construction.
+    # Constraints (doc-offset gaps are conservative — insertions only add distance): eligible
+    # chains' consecutive links > gap apart; the queried chain's last link > gap from the end.
+    slots = [c for c, (_, ss) in enumerate(chains) for _ in ss]
+    gap = SPLICE_GAP                                          # > (w+1 chunks) at the intended C=8/w=1
+    for _ in range(60):
+        offs = sorted(rng.randrange(len(doc) + 1) for _ in slots)
+        rng.shuffle(slots)
+        by_chain: dict[int, list[int]] = {}
+        for c, off in zip(slots, offs):
+            by_chain.setdefault(c, []).append(off)
+        ok = all(all(b - a > gap for a, b in zip(pos, pos[1:]))
+                 for c, pos in by_chain.items() if c in eligible)
+        if ok and len(doc) - max(by_chain[q]) > gap:
+            break
+    else:
+        raise RuntimeError("lm_vt: no legal splice layout (shrink chains or grow context)")
+
+    pieces, starts = [], {c: [] for c in range(B)}
+    seq_i = {c: 0 for c in range(B)}
+    prev = out_pos = 0
+    for off, c in sorted(zip(offs, slots), key=lambda x: (x[0], x[1])):
+        pieces.append(doc[prev:off]); out_pos += off - prev
+        s = chains[c][1][seq_i[c]]; seq_i[c] += 1
+        starts[c].append(out_pos)
+        pieces.append(s); out_pos += len(s)
+        prev = off
+    pieces.append(doc[prev:])
+    context = "".join(pieces)
+
+    prefix = context + "?" + query + "="
+    sequence = prefix + answer + "$"
+    elig_starts = sorted(s for c in eligible for s in starts.get(c, []))
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   tuple(chains[q][1][i] for i in range(lens[q])), tuple(starts[q]),
+                   query=query, triggered_positions=tuple(elig_starts), source_offset=0)
+
+
+def _generate_ruler_vt(cfg: DataConfig, rng: random.Random, split: str = "train") -> Example:
+    """RULER Variable Tracking (arXiv:2404.06654 3.2), generator-faithful, over a --text-path corpus.
+
+    Official task (NVIDIA/RULER scripts/data/synthetic/variable_tracking.py): one variable is
+    initialized with a numeric value, `num_hops` further statements alias a fresh name to the
+    previous one (a linear chain), all statements are scattered through long filler text, and the
+    model must return EVERY variable name bound to that value. Templates are literally
+    `VAR {name} = {value}` for the root and `VAR {next} = VAR {prev}` for each hop; names are
+    random 5-char strings, values random 5-digit integers; the answer is the whole name list of
+    the first chain. Official config: num_chains = 1, num_hops = 4 (so 5 names are returned);
+    extra chains are RULER's own distractor knob.
+
+    Ours: `chain_length` IS num_hops (bindings after the root, so the answer has chain_length + 1
+    names — note lm_vt's chain_length counts total links instead), `vt_chains` is num_chains
+    (chain 0 is the queried chain, 1.. are distractors), `key_length` name chars from the
+    lowercase letters and `value_length` value digits, with root values distinct across chains so
+    the value query is unambiguous. The haystack is a corpus document (doc-DISJOINT per split,
+    VAR-free by construction) and statements are spliced in with lm_vt's machinery: one doc offset
+    per statement, a chain's k-th slot by offset order carries its k-th statement (causal order by
+    construction). The QUERIED chain's consecutive links sit > SPLICE_GAP characters apart and its
+    last link > SPLICE_GAP from the document end, so every hop and the query must cross memory
+    rather than the local window; distractor statements land wherever they fall, as in RULER.
+
+    DEVIATIONS from the official generator: char-level sizes (key_length/value_length instead of
+    5-char names / 5-digit values, lowercase instead of uppercase); lm_vt's compact " . "
+    statement terminator and its corpus documents in place of RULER's essay haystack; the
+    splice-gap constraint above (RULER shuffles freely — bounded memory needs the hop to cross
+    it); and one canonical ANSWER ORDER (chain order X1..X_{k+1}, space-separated) because
+    teacher forcing needs a sequence. The task's answer is a SET, so generation scores it as a
+    multiset (train.SET_ANSWER_TASKS); teacher-forced exact is the order-sensitive lower bound.
+    """
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    kl, vl, nch = cfg.key_length, cfg.value_length, cfg.vt_chains
+    hops = sample_range(cfg.chain_length, rng)                # RULER's num_hops: bindings AFTER the root
+    if nch < 1 or hops < 1:
+        raise ValueError("ruler_vt needs vt_chains >= 1 and chain_length (num_hops) >= 1")
+    if 10 ** vl < nch:
+        raise ValueError("ruler_vt needs distinct root values: 10 ** value_length >= vt_chains")
+    seen, seen_vals, chains = set(), set(), []                # per chain: (names, value, statements)
+    for _ in range(nch):
+        names = []
+        while len(names) < hops + 1:
+            name = "".join(rng.choice(letters) for _ in range(kl))
+            if name not in seen:
+                seen.add(name); names.append(name)
+        while (value := "".join(rng.choice("0123456789") for _ in range(vl))) in seen_vals:
+            pass
+        seen_vals.add(value)
+        chains.append((names, value, [f"VAR {names[0]} = {value} . "] +
+                       [f"VAR {names[i + 1]} = VAR {names[i]} . " for i in range(hops)]))
+    names_q, query, stmts_q = chains[0]                       # chain 0 is THE chain; 1.. are distractors
+    answer = " ".join(names_q)
+
+    tail = len("?" + query + "=" + answer + "$")
+    inj = sum(len(s) for _, _, ss in chains for s in ss)
+    ctx = sample_range(cfg.context_length, rng)
+    doc_budget = ctx - tail - inj
+    if doc_budget < (hops + 1) * (SPLICE_GAP + 1):            # room for the queried chain's corridor
+        raise ValueError("ruler_vt: context_length too small for the chain budget plus a document")
+    stories = _lm_vt_docs(cfg.text_path, split, cfg.lm_min_doc_chars)
+    doc = stories[rng.randrange(len(stories))][:doc_budget]
+
+    slots = [c for c, (_, _, ss) in enumerate(chains) for _ in ss]
+    for _ in range(60):
+        offs = sorted(rng.randrange(len(doc) + 1) for _ in slots)
+        rng.shuffle(slots)
+        by_chain: dict[int, list[int]] = {}
+        for c, off in zip(slots, offs):
+            by_chain.setdefault(c, []).append(off)
+        q = by_chain[0]
+        if all(b - a > SPLICE_GAP for a, b in zip(q, q[1:])) and len(doc) - max(q) > SPLICE_GAP:
+            break
+    else:
+        raise RuntimeError("ruler_vt: no legal splice layout (fewer hops, a longer context, or "
+                           "--lm-min-doc-chars to drop documents too short to hold the corridor)")
+
+    pieces, starts = [], {c: [] for c in range(nch)}
+    seq_i = {c: 0 for c in range(nch)}
+    prev = out_pos = 0
+    for off, c in sorted(zip(offs, slots), key=lambda x: (x[0], x[1])):
+        pieces.append(doc[prev:off]); out_pos += off - prev
+        s = chains[c][2][seq_i[c]]; seq_i[c] += 1
+        starts[c].append(out_pos)
+        pieces.append(s); out_pos += len(s)
+        prev = off
+    pieces.append(doc[prev:])
+    context = "".join(pieces)
+
+    prefix = context + "?" + query + "="
+    sequence = prefix + answer + "$"
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   tuple(stmts_q), tuple(starts[0]), query=query,
+                   triggered_positions=tuple(starts[0]), source_offset=0)
+
+
+def _assoc_gap(cfg: DataConfig, length: int, rng: random.Random) -> str:
+    """Gap text between assoc pairs. noise_text: random letters+digits with NO accidental
+    key-value shape — any letter,letter,digit,digit window is forbidden (a fake pair of any
+    key/value length >= 2 must contain one). Real pairs always border their key's letters, so
+    no forbidden window can straddle a gap/pair boundary; gaps are checked independently."""
+    if cfg.haystack != "noise_text":
+        return FILLER * length
+    noise = NOISE[: cfg.payload_vocab_size]
+    pool = noise + PAYLOAD[: cfg.payload_vocab_size]
+    out: list[str] = []
+    for _ in range(length):
+        c = rng.choice(pool)
+        if c.isdigit() and len(out) >= 3 and out[-3].isalpha() and out[-2].isalpha() and out[-1].isdigit():
+            c = rng.choice(noise)                             # would complete LLDD -> force a letter
+        out.append(c)
+    return "".join(out)
+
+
+def _generate_assoc_recall(cfg: DataConfig, rng: random.Random) -> Example:
+    """Context = B key->value pairs (keys from the noise alphabet, values from payload digits). A pair is
+    query-ELIGIBLE iff its key starts with the trigger letter `cfg.trigger_token` -- a latent, learnable
+    property (no marker glyph), so the scorer must learn from content which pairs get queried. With prob
+    `query_predictability` the query is one of the eligible keys (learnable trigger->keep), else uniform over
+    all B (no signal). The queried pair is forced beyond the local window (query_min_trailing_pairs) so it must
+    live in long-term memory, and is reported as the single needle span."""
+    payload = PAYLOAD[: cfg.payload_vocab_size]      # value alphabet (digits)
+    noise = NOISE[: cfg.payload_vocab_size]          # key alphabet (letters)
+    B = sample_range(cfg.num_pairs, rng)
+    K = sample_range(cfg.num_triggered, rng)
+    kl, vl, t = cfg.key_length, cfg.value_length, cfg.trigger_token
+    others = [c for c in noise if c != t]
+    if not 1 <= K <= B:
+        raise ValueError("num_triggered must satisfy 1 <= K <= num_pairs")
+    if B <= cfg.query_min_trailing_pairs:
+        raise ValueError("num_pairs must exceed query_min_trailing_pairs")
+    if t not in noise:
+        raise ValueError("trigger_token must be one of the first payload_vocab_size noise letters")
+    if len(noise) ** (kl - 1) < K or len(others) * len(noise) ** (kl - 1) < B - K:
+        raise ValueError("not enough distinct keys for the requested num_pairs / num_triggered")
+
+    def distinct_keys(n: int, first_chars: list[str]) -> list[str]:   # insertion order makes seed -> data process-stable
+        out: list[str] = []
+        seen: set[str] = set()
+        while len(out) < n:
+            key = rng.choice(first_chars) + "".join(rng.choice(noise) for _ in range(kl - 1))
+            if key not in seen:
+                seen.add(key); out.append(key)
+        return out
+
+    keys = distinct_keys(K, [t]) + distinct_keys(B - K, others)        # first K eligible (start with t), rest distractors
+    values = ["".join(rng.choice(payload) for _ in range(vl)) for _ in range(B)]
+    eligible = set(range(K))
+
+    q = rng.randrange(K) if rng.random() < cfg.query_predictability else rng.randrange(B)
+
+    order = list(range(B)); rng.shuffle(order)        # layout order; keep the queried pair beyond the window
+    maxslot = B - 1 - cfg.query_min_trailing_pairs
+    qslot = order.index(q)
+    if qslot > maxslot:
+        s = rng.randint(0, maxslot)
+        order[qslot], order[s] = order[s], order[qslot]
+
+    gaps = [sample_range(cfg.pair_gap, rng) for _ in range(B + 1)]
+    parts: list[str] = []
+    pos = 0
+    queried_start = queried_text = None
+    eligible_positions: list[int] = []
+    for slot, idx in enumerate(order):
+        parts.append(_assoc_gap(cfg, gaps[slot], rng)); pos += gaps[slot]
+        text = keys[idx] + values[idx]               # no marker; eligibility lives in the key's first char
+        if idx in eligible:
+            eligible_positions.append(pos)
+        if idx == q:
+            queried_start, queried_text = pos, text
+        parts.append(text); pos += len(text)
+    parts.append(_assoc_gap(cfg, gaps[B], rng))
+    context = "".join(parts)
+
+    query, answer = keys[q], values[q]
+    prefix = f"^{context}?{query}="
+    sequence = f"{prefix}{answer}$"
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   (queried_text,), (queried_start,), query=query,
+                   triggered_positions=tuple(sorted(eligible_positions)))
+
+
+def _generate_s_niah(cfg: DataConfig, rng: random.Random) -> Example:
+    """RULER's single needle-in-a-haystack (arXiv:2404.06654 S-NIAH) with the needle DEPTH as the
+    controlled variable: one key->value needle -- assoc's alphabets, key from the noise letters and
+    value from the payload digits -- overwrites the haystack at round(depth * (context - kl - vl)),
+    and the query is the key. `s_niah_depth` is either fixed (float) or drawn uniformly from a
+    (lo, hi) range per example; fixed depths consume no randomness, so the same seed yields the same
+    needle text and haystack at every depth (a sweep varies position alone). The needle REPLACES
+    haystack characters instead of displacing them, so the context length -- hence answer_start --
+    is depth-independent and generation groups stay whole-batch."""
+    payload = PAYLOAD[: cfg.payload_vocab_size]      # value alphabet (digits)
+    noise = NOISE[: cfg.payload_vocab_size]          # key alphabet (letters)
+    context_len = sample_range(cfg.context_length, rng)
+    kl, vl = cfg.key_length, cfg.value_length
+    if context_len < kl + vl:
+        raise ValueError("context_length must fit the key+value needle")
+    depth = rng.uniform(*cfg.s_niah_depth) if isinstance(cfg.s_niah_depth, tuple) else float(cfg.s_niah_depth)
+    if not 0.0 <= depth <= 1.0:
+        raise ValueError("s_niah_depth must lie in [0, 1] (fraction of the placeable span)")
+    start = round(depth * (context_len - kl - vl))
+    key = "".join(rng.choice(noise) for _ in range(kl))
+    value = "".join(rng.choice(payload) for _ in range(vl))
+    chars = list(make_haystack(cfg, context_len, payload, rng))
+    chars[start: start + kl + vl] = key + value
+    context = "".join(chars)
+    prefix = f"^{context}?{key}="
+    sequence = f"{prefix}{value}$"
+    return Example(context, value, sequence, len(prefix), len(prefix) + len(value),
+                   (key + value,), (start,), query=key, triggered_positions=(start,))
+
+
+def _generate_mqar(cfg: DataConfig, rng: random.Random) -> Example:
+    """Historical character adaptation of Multi-Query Associative Recall from Zoology (Arora, Eyuboglu,
+    Timalsina, Johnson, Poli, Zou, Rudra & Re, "Zoology: Measuring and Improving Recall in
+    Efficient Language Models", ICLR 2024, arXiv:2312.04927) — THIS IS THEIR BENCHMARK,
+    translated to characters. Layout, as in their generator: mqar_pairs key-value pairs open
+    the sequence back to back, then mqar_queries queries sit in the remainder, evenly spaced
+    with a neutral filler char between them; each query re-states a key and the model is
+    supervised ONLY on that key's value chars (Example.mask_spans). The metric is Zoology's:
+    teacher-forced accuracy at the supervised positions (both trainers skip generation eval for
+    this task). Keys are unique per example over the noise alphabet MINUS the filler char 'x';
+    values are digits; mqar_alpha skews which pair each query hits (1 = uniform, > 1 early
+    pairs, < 1 recent pairs) — our parameterization of Zoology's query-distance power law."""
+    kl, vl = cfg.key_length, cfg.value_length
+    N, Q = sample_range(cfg.mqar_pairs, rng), sample_range(cfg.mqar_queries, rng)
+    L = sample_range(cfg.context_length, rng)
+    key_alpha = [c for c in NOISE[: cfg.payload_vocab_size] if c != FILLER]
+    pw = kl + vl
+    if N * pw + Q * pw > L:
+        raise ValueError("mqar: context_length too small for the pair block plus the queries")
+    if len(key_alpha) ** kl < 2 * N:
+        raise ValueError("mqar: key space too small for unique keys (raise key_length or vocab)")
+    seen: set[str] = set()
+    keys: list[str] = []
+    while len(keys) < N:
+        k = "".join(rng.choice(key_alpha) for _ in range(kl))
+        if k not in seen:
+            seen.add(k); keys.append(k)
+    vals = ["".join(rng.choice(PAYLOAD) for _ in range(vl)) for _ in range(N)]
+    block = "".join(k + v for k, v in zip(keys, vals))
+    room = L - len(block)                                     # the query region, filler-padded
+    gap = (room - Q * pw) // max(Q, 1)                        # even spacing, Zoology's fixed-length form
+    picks, spans, pieces, pos = [], [], [], len(block)
+    for _ in range(Q):
+        u = rng.random() ** cfg.mqar_alpha                    # alpha=1 uniform over pairs
+        j = min(int(u * N), N - 1)
+        picks.append(j)
+        pieces.append(FILLER * gap + keys[j] + vals[j])
+        qstart = pos + gap + kl                               # context coord of the value chars
+        spans.append((1 + qstart, 1 + qstart + vl))           # +1: sequence coords behind "^"
+        pos += gap + pw
+    context = block + "".join(pieces)
+    context = context + FILLER * (L - len(context))
+    sequence = "^" + context + "$"
+    uniq = sorted(set(picks))
+    return Example(context, "".join(vals[j] for j in picks), sequence,
+                   spans[0][0], spans[-1][1],
+                   tuple(keys[j] + vals[j] for j in uniq), tuple(j * pw for j in uniq),
+                   query="", triggered_positions=tuple(j * pw for j in uniq),
+                   mask_spans=tuple(spans))
+
+
+def _generate_ngram_lookup(cfg: DataConfig, rng: random.Random) -> Example:
+    """The n-gram lookup pair of Jelassi, Brandfonbrener, Kakade & Malach ("Repeat After Me",
+    ICML 2024, arXiv:2402.01032): uniform-random content over the noise alphabet, one cue
+    n-gram that occurs exactly once, answer = the ngram_k chars that follow it. ngram_mode
+    'suffix' places the cue AFTER the content ("^content?cue=answer$") — nothing is salient at
+    write time, the coverage-interpolation probe; 'prefix' places it BEFORE
+    ("^cue?content=answer$") — a recurrent model can filter on the fly. Identical information,
+    query position flipped."""
+    alpha = NOISE[: cfg.payload_vocab_size]
+    n, k = cfg.ngram_n, cfg.ngram_k
+    L = sample_range(cfg.context_length, rng)
+    if L < n + k + 1:
+        raise ValueError("ngram_lookup: context_length must fit cue + answer")
+    for _ in range(120):
+        content = "".join(rng.choice(alpha) for _ in range(L))
+        p = rng.randrange(0, L - n - k + 1)
+        cue = content[p : p + n]
+        if content.count(cue) == 1:
+            break
+    else:
+        raise RuntimeError("ngram_lookup: no unique cue found (raise ngram_n or the alphabet)")
+    answer = content[p + n : p + n + k]
+    if cfg.ngram_mode == "prefix":
+        prefix = "^" + cue + "?" + content + "="
+    else:
+        prefix = "^" + content + "?" + cue + "="
+    sequence = prefix + answer + "$"
+    return Example(content, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   (content[p : p + n + k],), (p,), query=cue, triggered_positions=(p,),
+                   source_offset=n + 2 if cfg.ngram_mode == "prefix" else 1)
+
+
+def _khop_walk(s: str, k: int) -> tuple[list[int], list[bool]]:
+    """The official index recursion (see _generate_khop): idx_0(i) = i, and idx_m(i) = p + 1 where
+    p is the LAST occurrence of s[idx_{m-1}(i)] strictly before idx_{m-1}(i). Returns the index
+    reached after k hops and whether the walk survived all of them (a dead walk stays dead, and
+    its index is where it died — the char whose predecessor is missing)."""
+    idx, live = list(range(len(s))), [True] * len(s)
+    for _ in range(k):
+        for i, j in enumerate(idx):
+            if live[i]:
+                p = s.rfind(s[j], 0, j)
+                live[i], idx[i] = p >= 0, (p + 1 if p >= 0 else j)
+    return idx, live
+
+
+def _generate_khop(cfg: DataConfig, rng: random.Random) -> Example:
+    """k-hop induction heads, ported from the OFFICIAL generator (Sanford, Hsu & Telgarsky,
+    arXiv:2402.09268; github.com/chsanford/hop-induction-heads, src/tasks.py
+    InductionHopsFullSequenceTask — the repo's only task).
+
+    Official definition, read off their code rather than paraphrased:
+      * s: `seq_len` characters over |Sigma| = `char_tokens` letters, uniform except that
+        CONSECUTIVE CHARACTERS DIFFER (position i draws from Sigma \\ {s[i-1]}).
+      * hop_0 = s (the identity), and hop_k(i) = s[idx_k(i)] under the index recursion in
+        _khop_walk: find the previous occurrence of the current symbol, step one position
+        forward, k times. A walk with no previous occurrence dies and emits their
+        DOES_NOT_EXIST_CHAR '~' (position 0 always dies at k >= 1).
+      * input = one token encoding k, then s[:-2]; target = a constant BLANK, then hop_k(s)[:-2].
+        Supervision is therefore PER-POSITION over every context position, with k as a prompt
+        token and an UNMASKED cross-entropy over the whole target string.
+      * k is drawn uniformly from [min_hops, max_hops] per example. Paper config (their
+        conf/runs/*.yaml): |Sigma| = 4, seq_len = 100, min_hops = 0, max_hops = 16.
+
+    Ours: `payload_vocab_size` is |Sigma| (the first that many NOISE letters), `context_length`
+    is N, and `khop_k` is a fixed int or a (lo, hi) Range drawn uniformly per example — exactly
+    their [min_hops, max_hops].
+
+    DEVIATIONS (these four, nothing else):
+      1. Char vocab: their k token is the single char chr(48 + k), which for k > 9 runs into '?'
+         and '=' — our specials. We write k in DECIMAL and add all ten digits plus '~' to the
+         khop charset; context chars are letters, so digits stay unambiguous.
+      2. BOS/query framing: '^' + k + s + '?=' + hop_k(s) + '$' against their marker-free pair
+         of aligned input/target tensors.
+      3. The per-position targets are RELOCATED into that one contiguous answer block instead of
+         being predicted in place. Our loss is next-token prediction over a SINGLE string, so an
+         in-place target that differs from the input token cannot be expressed, and interleaving
+         the two would both change their input distribution and leak answers. The answer mask
+         thus covers exactly the positions their loss covers — one per context position, same
+         targets, same order — but each prediction sees all of s instead of s[:i+1]; the target
+         function is prefix-determined, so the labels are identical. val/token_acc is the
+         analogue of their per-position error and val/exact is strictly harder (whole block).
+         Their constant BLANK target at position 0 is dropped (a constant is not supervision).
+      4. N = `context_length` is their seq_len - 2 (they generate seq_len chars and discard the
+         last two). Prefixes of a first-order Markov chain are identically distributed, so
+         drawing N characters directly is the same distribution.
+
+    `haystack` is a NO-OP here: the official generator defines the whole string distribution, so
+    there is no filler/noise to choose (a suite that pins --haystack still gets this distribution).
+
+    Metadata: needles/positions are ONE 1-char span per answer token, in answer order — the
+    context char that answer token is read from (for a dead walk, the char whose predecessor is
+    missing) — so answer_spans is the copy-family identity mapping and the retention/attribution
+    machinery runs unchanged. Spans only pick the retention bucket; the token compared is always
+    the answer token, so a '~' answer over a letter source is not a mismatch."""
+    alphabet = NOISE[: cfg.payload_vocab_size]
+    n, k = sample_range(cfg.context_length, rng), sample_range(cfg.khop_k, rng)
+    if len(alphabet) < 2:
+        raise ValueError("khop needs payload_vocab_size >= 2 (consecutive characters must differ)")
+    if n < 1 or k < 0:
+        raise ValueError("khop needs context_length >= 1 and khop_k >= 0")
+    chars = [rng.choice(alphabet)]
+    for _ in range(n - 1):
+        chars.append(rng.choice([c for c in alphabet if c != chars[-1]]))
+    context = "".join(chars)
+    idx, live = _khop_walk(context, k)
+    answer = "".join(context[j] if ok else KHOP_NONE for j, ok in zip(idx, live))
+    prefix = f"^{k}{context}?="
+    sequence = f"{prefix}{answer}$"
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   tuple(context[j] for j in idx), tuple(idx), query=str(k), source_offset=1 + len(str(k)))
+
+
+def _alias_schedule(lens: list[int], hop_gap: int, qmt: int, eligible: set[int],
+                    rng: random.Random) -> list[int] | None:
+    """Statement order (chain index per slot), each chain's links in chain order. Greedy with
+    remaining-links weighting; returns None when a constraint fails so the caller resamples:
+    (a) an ELIGIBLE chain's consecutive links must sit > hop_gap slots apart (state must cross
+    memory, not the window — distractor chains are best-effort), (b) every eligible chain's
+    last link needs >= qmt trailing statements (the query can't be window-served)."""
+    n, total = len(lens), sum(lens)
+    remaining, last = list(lens), [-10 ** 9] * n
+    order = []
+    for slot in range(total):
+        legal = [c for c in range(n) if remaining[c] and slot - last[c] > hop_gap]
+        pool = legal or [c for c in range(n) if remaining[c]]
+        c = rng.choices(pool, weights=[remaining[i] for i in pool])[0]
+        if c in eligible and slot - last[c] <= hop_gap and last[c] >= 0:
+            return None                                       # eligible hop landed inside the gap
+        order.append(c); remaining[c] -= 1; last[c] = slot
+    if any(total - 1 - last[c] < qmt for c in eligible):
+        return None                                           # an eligible chain ends too close to the query
+    return order
+
+
+def _substring_starts(text: str, sub: str) -> list[int]:
+    return [i for i in range(len(text) - len(sub) + 1) if text.startswith(sub, i)]
+
+
+def _generate_alias_chain(cfg: DataConfig, rng: random.Random) -> Example:
+    """Variable tracking, the char-level instantiation of RULER's VT task (multi-hop tracing;
+    arXiv:2404.06654 — statements `VAR X2 = VAR X1`, query a value, answer every name in the
+    chain). The context holds B chains of statements: a ROOT binds a fresh name to a digit
+    value (`name``value`, like an assoc pair), each REBIND aliases a fresh name to the chain's
+    previous name (`lhs``rhs`, letters only). In noise mode every statement is prefixed by a
+    three-letter marker drawn from the noise alphabet. Its constituent tokens remain normal
+    noise; only their complete ordered sequence is reserved, including across boundaries.
+    Root values are DISTINCT across chains
+    (RULER gets this for free from 5-digit values; short values need it enforced or the
+    value-query is ambiguous). alias_query="value" is the RULER-faithful default: query = a
+    root value, answer = that chain's names in binding order, so every link must be resident
+    AND enumerable; "name" queries the final name for the root value (single-token-style
+    answer, assoc-comparable). Faithful to RULER: two statement types, fresh distinct names,
+    chains x hops as the difficulty axes, statements shuffled into noise. Deliberate
+    deviations, each load-bearing for the SELECTION (not retrieval) question: (1) compact
+    marker-anchored statements in adversarial letters+digits noise; (2) consecutive links of
+    eligible chains are FORCED
+    > hop_gap statements apart (RULER's random shuffle needs no such guarantee; bounded memory
+    does — the binding hop must cross memory, not the window); (3) trigger-eligibility: a
+    chain is query-ELIGIBLE iff its ROOT name starts with the trigger letter. RULER queries by
+    value, so no write-time keep-rule can exist there (every chain must be retained); the
+    trigger restores write-time learnability, and query_predictability < 1 interpolates back
+    toward RULER's keep-everything regime. What makes it the semantic-selection separator: the
+    root (hop 0) and first rebind (hop 1, RHS = the trigger-initial root name) are
+    surface-detectable BY DESIGN, but a hop >= 2 rebind is two fresh non-trigger names —
+    whether it matters depends on whether its RHS was aliased to a triggered root long ago,
+    which only tracked binding STATE can know (an alias probe certifies no
+    bag-of-local-features shortcut exists: hop-1 AUC 1.0, hop>=2 AUC ~0.5). Reported needle
+    spans = the QUERIED chain's statements, root first (retention, oracle warmup, and the
+    recovery precision audit all measure exactly the chunks that must be kept)."""
+    payload = PAYLOAD[: cfg.payload_vocab_size]
+    noise = NOISE[: cfg.payload_vocab_size]
+    t = cfg.trigger_token
+    others = [c for c in noise if c != t]
+    B, K = sample_range(cfg.num_pairs, rng), sample_range(cfg.num_triggered, rng)
+    kl, vl, qmt = cfg.key_length, cfg.value_length, cfg.query_min_trailing_pairs
+    noise_mode = cfg.haystack == "noise_text"
+    mk = cfg.alias_marker if noise_mode else ""
+    if noise_mode:
+        pool = noise + payload
+        if len(mk) != 3 or any(ch not in noise for ch in mk):
+            raise ValueError("alias_marker must be exactly three letters from the noise alphabet")
+    elif cfg.haystack != "filler":
+        raise ValueError("alias_chain haystacks: 'noise_text' (marker-anchored statements in "
+                         "adversarial noise — the RULER translation) or 'filler' (v1 islands)")
+    if not 1 <= K <= B:
+        raise ValueError("num_triggered must satisfy 1 <= K <= num_pairs (chains)")
+    if t not in noise:
+        raise ValueError("trigger_token must be one of the first payload_vocab_size noise letters")
+    lens = [sample_range(cfg.chain_length, rng) for _ in range(B)]
+    if len(noise) ** (kl - 1) < K or len(others) * len(noise) ** (kl - 1) < sum(lens) - K:
+        raise ValueError("not enough distinct names for the requested chains")
+
+    if len(payload) ** vl < B:
+        raise ValueError("alias_chain needs distinct root values across chains: "
+                         "payload_vocab_size ** value_length >= num_pairs")
+    seen: set[str] = set()
+    eligible = set(range(K))                                  # chains 0..K-1 have trigger roots
+    seen_vals: set[str] = set()
+    chains = []                                               # per chain: list of statement strings
+
+    def fresh_name(first_chars: list[str], rhs: str) -> str:
+        for _ in range(10_000):
+            name = rng.choice(first_chars) + "".join(rng.choice(noise) for _ in range(kl - 1))
+            if name not in seen and (not noise_mode or _substring_starts(mk + name + rhs, mk) == [0]):
+                seen.add(name)
+                return name
+        raise ValueError("not enough distinct names after excluding accidental alias markers")
+
+    for c in range(B):
+        names = [fresh_name([t] if c in eligible else others, "0" * vl)]
+        for _ in range(lens[c] - 1):
+            names.append(fresh_name(others, names[-1]))
+        while (value := "".join(rng.choice(payload) for _ in range(vl))) in seen_vals:
+            pass                                              # distinct values: value-query unambiguous
+        seen_vals.add(value)
+        stmts = [mk + names[0] + value] + [mk + names[i + 1] + names[i] for i in range(lens[c] - 1)]
+        chains.append((names, stmts))
+
+    # Feasibility caps for small stages (the curriculum starts at 1-2 chains): an eligible chain
+    # with l links spaced > hop apart occupies at least (l-1)*(hop+1) slots before its last
+    # link, which must still leave qmt trailing statements. Lower hop, then qmt, to fit.
+    # The greedy scheduler is myopic — at B=4, hop 3 only ~1/6 of tries open with both eligible
+    # roots as the corridor requires — so hop_eff is REDRAWN every 40 tries rather than burning
+    # all retries on one tight draw (frozen, ~0.1% of 4-chain examples exhausted 40 and raised).
+    total = sum(lens)
+    lmax_e = max(lens[c] for c in eligible)
+    order = hop_eff = None
+    for t in range(1000):
+        if t % 40 == 0:
+            hop_eff = min(sample_range(cfg.hop_gap, rng), B - 1) if B > 1 else 0
+            while hop_eff > 0 and (lmax_e - 1) * (hop_eff + 1) > total - 1:
+                hop_eff -= 1
+            qmt_eff = max(0, min(qmt, total - 1 - (lmax_e - 1) * (hop_eff + 1)))
+            if B == K:
+                qmt_eff = 0                                   # the final statement is necessarily eligible
+        order = _alias_schedule(lens, hop_eff, qmt_eff, eligible, rng)
+        if order is not None:
+            break
+    if order is None:
+        # Every sampled draw was unschedulable — possible when several eligible chains compete
+        # for the pre-deadline slots (B=3, K=2, hop 2, qmt 2 has no schedule at ANY draw: both
+        # last links need slot <= 3, forcing both first links into slot 0). Deterministic
+        # ladder, same priority as the caps above: lower hop, then qmt. At hop 0 / qmt 0 the
+        # greedy cannot fail (every chain is always legal and the trailing check is vacuous),
+        # so generation NEVER raises; the warning keeps the relaxation from being silent.
+        drawn = (hop_eff, qmt_eff)
+        while order is None:
+            if hop_eff:
+                hop_eff -= 1
+            else:
+                qmt_eff -= 1                                  # never hits -1: (0, 0) always schedules
+            for _ in range(40):
+                if (order := _alias_schedule(lens, hop_eff, qmt_eff, eligible, rng)) is not None:
+                    break
+        warnings.warn(f"alias_chain: unschedulable hop_gap/qmt draws at B={B}, K={K}, "
+                      f"lens={lens}; relaxed (hop, qmt) {drawn} -> ({hop_eff}, {qmt_eff})")
+
+    q = rng.randrange(K) if rng.random() < cfg.query_predictability else rng.randrange(B)
+    nxt = [0] * B
+    context, marker_starts = "", []
+    starts: list[list[int]] = [[] for _ in range(B)]
+    for c in order:
+        g = max(1, sample_range(cfg.pair_gap, rng))           # gap >= 1: islands must not merge
+        s = chains[c][1][nxt[c]]; nxt[c] += 1
+        if noise_mode:
+            while True:
+                gap = "".join(rng.choice(pool) for _ in range(g))
+                start = len(context) + g
+                candidate = context + gap + s
+                if _substring_starts(candidate, mk) == marker_starts + [start]:
+                    break
+            marker_starts.append(start)
+        else:
+            gap = FILLER * g; start = len(context) + g; candidate = context + gap + s
+        starts[c].append(start); context = candidate
+    g = max(1, sample_range(cfg.pair_gap, rng))
+    while True:
+        gap = "".join(rng.choice(pool) for _ in range(g)) if noise_mode else FILLER * g
+        candidate = context + gap
+        if not noise_mode or _substring_starts(candidate, mk) == marker_starts:
+            break
+    context = candidate
+
+    names_q, stmts_q = chains[q]
+    val_q = stmts_q[0][len(mk) + kl: len(mk) + kl + vl]       # root value (past the marker)
+    if cfg.alias_query == "value":                            # RULER-faithful: value -> all names
+        query, answer = val_q, "".join(names_q)
+    else:                                                     # "name": final name -> root value
+        query, answer = names_q[-1], val_q
+    prefix = f"^{context}?{query}="
+    sequence = f"{prefix}{answer}$"
+    elig_starts = sorted(s for c in eligible for s in starts[c])
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   tuple(stmts_q), tuple(starts[q]), query=query,
+                   triggered_positions=tuple(elig_starts))
+
+
+def _generate_cued_copy(cfg: DataConfig, rng: random.Random) -> Example:
+    """Instruction-conditioned copy: the context holds `num_needles` DIGIT needles and
+    `num_needles` LETTER needles (both surface-identifiable against the filler); a cue token
+    right after BOS says which TYPE the query asks for, and the query restates it, so the read
+    path never needs the cue chunk — only SELECTION does. A token-only scorer can find every
+    needle but cannot know which type matters (the cue is beyond its radius); it must hedge and
+    keep both types, which capacity forbids when 2*num_needles*ceil(len/C) > M >= the cued half.
+    A hiddens-conditioned scorer can route the cue through memory into candidate representations.
+    Reported needle spans = the CUED needles only (so oracle warmup / locality / C*-precision
+    measure exactly the chunks that must be kept). Positions are shifted +1 so the downstream
+    '+1 for BOS' convention lands on sequence coordinates despite the extra cue character."""
+    payload = PAYLOAD[: cfg.payload_vocab_size]
+    letters = NOISE[: cfg.payload_vocab_size]
+    if cfg.haystack == "noise_text":                          # disjoint from the haystack's bottom half
+        letters = letters[len(letters) // 2:]
+    elif cfg.haystack != "filler":
+        raise ValueError("cued_copy needs haystack 'filler' or 'noise_text' (letter needles must be identifiable)")
+    context_len = sample_range(cfg.context_length, rng)
+    per_type = sample_range(cfg.num_needles, rng)
+    needle_len = sample_range(cfg.needle_length, rng)
+    total = 2 * per_type
+    if min(context_len, per_type, needle_len) < 1 or total * needle_len > context_len:
+        raise ValueError("2 * num_needles * needle_length must fit inside context_length")
+
+    kinds = [0] * per_type + [1] * per_type                   # 0 = digit needle, 1 = letter needle
+    rng.shuffle(kinds)
+    gaps = random_gaps(context_len - total * needle_len, total + 1, rng)
+    chars = list(make_haystack(cfg, context_len, payload, rng))
+    placements = []                                           # (context start, needle, kind)
+    start = gaps[0]
+    for i, kind in enumerate(kinds):
+        alphabet = payload if kind == 0 else letters
+        needle = "".join(rng.choice(alphabet) for _ in range(needle_len))
+        chars[start: start + needle_len] = needle
+        placements.append((start, needle, kind))
+        start += needle_len + gaps[i + 1]
+
+    cue_kind = rng.randrange(2)
+    cue = CUES[cue_kind]
+    cued = [(s, n) for s, n, k in placements if k == cue_kind]
+    answer = "".join(n for _, n in cued)
+    context = "".join(chars)
+    prefix = f"^{cue}{context}?{cue}="
+    sequence = f"{prefix}{answer}$"
+    return Example(context, answer, sequence, len(prefix), len(prefix) + len(answer),
+                   tuple(n for _, n in cued), tuple(s + 1 for s, _ in cued), query=cue)
+
+
+def random_gaps(total: int, parts: int, rng: random.Random) -> list[int]:
+    cuts = sorted(rng.sample(range(total + parts - 1), parts - 1))
+    gaps, prev = [], -1
+    for cut in cuts + [total + parts - 1]:
+        gaps.append(cut - prev - 1)
+        prev = cut
+    return gaps
+
+
+def make_haystack(cfg: DataConfig, length: int, payload: str, rng: random.Random) -> str:
+    if cfg.haystack == "filler":
+        return FILLER * length
+    if cfg.haystack == "noise_same_vocab":
+        return "".join(rng.choice(payload) for _ in range(length))
+    if cfg.haystack == "noise_separate_vocab":
+        noise = NOISE[: cfg.payload_vocab_size]
+        return "".join(rng.choice(noise) for _ in range(length))
+    if cfg.haystack == "noise_text":                          # random text noise; cued draws it from the
+        noise = NOISE[: cfg.payload_vocab_size]               # bottom half so its letter needles (top half)
+        pool = noise[: len(noise) // 2] if cfg.task == "cued_copy" else noise    # stay identifiable
+        return "".join(rng.choice(pool) for _ in range(length))
+    raise ValueError(f"unknown haystack mode: {cfg.haystack}")
+
+
+def answer_for(cfg: DataConfig, payload: str, needles: tuple[str, ...]) -> str:
+    if cfg.task == "copy":
+        return "".join(needles)
+    if cfg.task == "add":                                     # integer sum of the needles, e.g. 3243+1294+4343+0494 -> 9374
+        if cfg.payload_vocab_size != 10:
+            raise ValueError("task 'add' needs payload_vocab_size=10 (sum digits must all be tokenizable)")
+        return str(sum(int(n) for n in needles))
+    if cfg.task == "sum_mod":
+        total = sum(payload.index(c) for needle in needles for c in needle)
+        return payload[total % len(payload)]
+    if cfg.task == "assoc_recall":
+        raise ValueError("assoc_recall computes its answer in _generate_assoc_recall, not answer_for")
+    raise ValueError(f"unknown task: {cfg.task}")
+
+
+FRESH_BASE = 3_000_003    # fresh-data train seeds start here: above the val/test offsets below
+                          # and every curriculum stage shift (7919 * stage), so no fresh epoch
+                          # can regenerate a val/test example under any stage config.
+
+
+class NeedleDataset:
+    def __init__(self, cfg: DataConfig, split: str, tokenizer: CharTokenizer):
+        self.cfg = cfg
+        self.split = split
+        self.tokenizer = tokenizer
+        self.size = split_sizes(cfg.train_examples, cfg.split_ratios, cfg.val_examples)[split]
+        self.seed = cfg.seed + {"train": 0, "val": 1_000_003, "test": 2_000_003}[split]
+        self._amk = len(cfg.alias_marker) if (cfg.task == "alias_chain"                # marker offset
+                                              and cfg.haystack == "noise_text") else 0   # for spans
+        if atomic_mqar(cfg):
+            self._build_mqar()
+
+    def _build_mqar(self):
+        from .mqar import generate_mqar
+        if not isinstance(self.cfg.context_length, int) or not isinstance(self.cfg.mqar_pairs, int):
+            raise ValueError("Atomic MQAR uses a fixed length and pair count per dataset")
+        self._mqar = generate_mqar(self.cfg.mqar_vocab_size, self.size, self.cfg.context_length,
+                                   self.cfg.mqar_pairs, self.seed, self.cfg.mqar_power,
+                                   self.cfg.mqar_random_filler)
+
+    def refresh(self, epoch: int) -> None:
+        """Fresh-data regime: re-seed so this epoch draws never-before-seen examples (examples
+        are generated on the fly from seed + idx, so a seed hop IS a fresh dataset)."""
+        if self.split != "train":
+            raise ValueError("refresh() is for the train split only; val/test stay fixed")
+        self.seed = self.cfg.seed + FRESH_BASE + epoch * self.size
+        if atomic_mqar(self.cfg):
+            self._build_mqar()
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __getitem__(self, idx: int) -> dict:
+        torch = require_torch()
+        if self.cfg.task == 'lm_vt' and self.cfg.mkvt_tokenization != 'legacy':
+            from .mkvt_tokens import item
+            return item(self.cfg, random.Random(self.seed + idx), self.split, self.tokenizer)
+        if atomic_mqar(self.cfg):
+            inputs, targets, mask, queries = (x[idx] for x in self._mqar)
+            order = queries.argsort().tolist()
+            answer_positions = [int(queries[j]) + 1 for j in order]
+            return dict(input_ids=inputs, target_ids=targets, answer_mask=mask,
+                        answer_start=answer_positions[0],
+                        answer=tuple(int(targets[a]) for a in answer_positions),
+                        sequence=tuple(inputs.tolist()),
+                        needle_spans=tuple((2*j, 2) for j in order),
+                        needle_query_spans=tuple((a, 2*j, 2) for a, j in zip(answer_positions, order)),
+                        answer_spans=tuple((2*j + 1, 1) for j in order),
+                        answer_source_map=tuple((a, 2*j + 1) for a, j in zip(answer_positions, order)))
+        ex = generate_example(self.cfg, random.Random(self.seed + idx), self.split)
+        ids = self.tokenizer.encode(ex.sequence)
+        answer_mask = [False] * len(ids)
+        if ex.mask_spans:                                     # mqar: several supervised value spans
+            for a, b in ex.mask_spans:
+                answer_mask[a:b] = [True] * (b - a)
+        else:
+            answer_mask[ex.answer_start : ex.answer_end] = [True] * (ex.answer_end - ex.answer_start)
+        positions = tuple(p + ex.source_offset for p in ex.positions)
+        spans = tuple((s, len(n)) for s, n in zip(positions, ex.needles))
+        return {
+            "input_ids": torch.tensor(ids, dtype=torch.long),
+            "answer_mask": torch.tensor(answer_mask, dtype=torch.bool),
+            "answer_start": ex.answer_start,
+            "answer": ex.answer,
+            "sequence": ex.sequence,
+            # Both source spans use sequence coordinates; consumers must not add a BOS offset.
+            # needle_spans measures retention of the relevant source object. For assoc this is
+            # the whole dictionary entry (key+value); for alias_chain the queried chain's
+            # statements (root first). answer_spans maps answer tokens only to the source value
+            # (assoc pair value / alias ROOT value), preventing key/name tokens from being
+            # compared with answer/EOS rows.
+            "needle_spans": spans,
+            "answer_spans": (tuple((p + self._amk, self.cfg.key_length) for p in positions)
+                             if self.cfg.task == "alias_chain" and self.cfg.alias_query == "value"
+                             else tuple((p + 4, self.cfg.key_length) for p in positions)   # "VAR " offset
+                             if self.cfg.task == "lm_vt" and self.cfg.alias_query == "value"
+                             else ((positions[0] + 4 + self.cfg.key_length + 3, self.cfg.value_length),)
+                             if self.cfg.task == "lm_vt"
+                             # ruler_vt answers are space-separated names: the statement's own
+                             # trailing space is that separator, so every name but the last takes
+                             # its source span one char wider and the answer maps char for char.
+                             else tuple((p + 4, self.cfg.key_length + int(i < len(positions) - 1))
+                                        for i, p in enumerate(positions))
+                             if self.cfg.task == "ruler_vt"
+                             else ((positions[0] + self._amk + self.cfg.key_length, self.cfg.value_length),)
+                             if self.cfg.task in ("assoc_recall", "alias_chain", "s_niah") else spans
+                             if self.cfg.task in ("copy", "cued_copy", "khop") else ()),  # <- its LHS span
+        }
+
+
+def collate_examples(batch: list[dict], pad_id: int) -> dict:
+    torch = require_torch()
+    max_len = max(len(x["input_ids"]) for x in batch)
+    input_ids = torch.full((len(batch), max_len), pad_id, dtype=torch.long)
+    answer_mask = torch.zeros((len(batch), max_len), dtype=torch.bool)
+    for i, item in enumerate(batch):
+        n = len(item["input_ids"])
+        input_ids[i, :n] = item["input_ids"]
+        answer_mask[i, :n] = item["answer_mask"]
+    result = {
+        "input_ids": input_ids,
+        "answer_mask": answer_mask,
+        "answer_starts": [x["answer_start"] for x in batch],
+        "answers": [x["answer"] for x in batch],
+        "sequences": [x["sequence"] for x in batch],
+        "needle_spans": [x["needle_spans"] for x in batch],
+        "answer_spans": [x["answer_spans"] for x in batch],
+    }
+    if any("target_ids" in x for x in batch):
+        if not all("target_ids" in x for x in batch):
+            raise ValueError("Cannot mix independent-target and character examples in one batch")
+        targets = input_ids.clone()
+        for i, item in enumerate(batch):
+            targets[i, :len(item["target_ids"])] = item["target_ids"]
+        result["target_ids"] = targets
+    return result
+
+
+def answer_targets(batch, input_ids):
+    """Independent supervision when present; exact legacy alias otherwise."""
+    return batch["target_ids"].to(input_ids.device) if "target_ids" in batch else input_ids
+
+
+def answer_sources(item):
+    """(Target position, source position), including noncontiguous atomic MQAR queries."""
+    if "answer_source_map" in item:
+        return item["answer_source_map"]
+    sources = [start + k for start, length in item["answer_spans"] for k in range(length)]
+    return tuple((item["answer_start"] + i, src) for i, src in enumerate(sources))
+
+
+def needle_queries(item):
+    """Source spans paired with their actual read time; legacy tasks retain their snapshot."""
+    return item.get("needle_query_spans", tuple((item["answer_start"], s, n)
+                                                for s, n in item["needle_spans"]))
+
+
+def require_torch():
+    try:
+        import torch
+        return torch
+    except ModuleNotFoundError:
+        raise ModuleNotFoundError("PyTorch is required for NeedleDataset and collate_examples")

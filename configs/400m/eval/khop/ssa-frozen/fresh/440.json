@@ -1,0 +1,12 @@
+{
+ "id": "eval/khop/ssa-frozen/fresh/440",
+ "kind": "eval",
+ "train": "posttrain/khop/ssa-frozen/fresh",
+ "step": "final",
+ "indices": [
+  0
+ ],
+ "sidecars": {
+  "0": "evaluate_with_hops"
+ }
+}

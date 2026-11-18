@@ -1,0 +1,137 @@
+{
+ "id": "posttrain/pilot/transformer-2k-w576",
+ "kind": "posttrain",
+ "parent": "pretrain/transformer-2k",
+ "builder": "pilot",
+ "args": {
+  "arm": "transformer",
+  "ssa_policy": false
+ },
+ "overrides": {
+  "protocol.attention_window_policy": "pretrained_2048_posttrained_576"
+ },
+ "evaluations": "mixed58",
+ "resources": {
+  "nproc_per_node": 2,
+  "micro_batch_size": 1,
+  "retain_every": 1560
+ },
+ "readouts": [
+  1560
+ ],
+ "expect": {
+  "family": "multitask",
+  "context": 8192,
+  "total_tokens": null,
+  "max_steps": 1560,
+  "global_batch_tokens": 524288,
+  "soft_fraction": 0.4,
+  "optimizer": {
+   "lr": 0.0001,
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "weight_decay": 0.01,
+   "eps": 1e-08,
+   "warmup_steps": 156,
+   "min_lr_ratio": 0.0,
+   "clip_norm": 1.0,
+   "decay": "hf_trainer"
+  },
+  "precision": "bfloat16",
+  "micro_batch_size": 1,
+  "grad_checkpoint": true,
+  "checkpoint_every": 312,
+  "retain_checkpoints": true,
+  "data_order": "stored",
+  "protocol": {
+   "recipe": "400m-posttrain-equal-family-v2-20260923",
+   "tasks": [
+    "mkvt",
+    "mqar",
+    "khop",
+    "niah_single_1",
+    "niah_single_2",
+    "niah_single_3",
+    "niah_multikey_1",
+    "niah_multikey_2",
+    "niah_multikey_3",
+    "niah_multivalue",
+    "niah_multiquery",
+    "vt",
+    "cwe",
+    "fwe",
+    "qa_1",
+    "qa_2"
+   ],
+   "task_example_weights": {
+    "mkvt": 13,
+    "mqar": 13,
+    "khop": 13,
+    "niah_single_1": 1,
+    "niah_single_2": 1,
+    "niah_single_3": 1,
+    "niah_multikey_1": 1,
+    "niah_multikey_2": 1,
+    "niah_multikey_3": 1,
+    "niah_multivalue": 1,
+    "niah_multiquery": 1,
+    "vt": 1,
+    "cwe": 1,
+    "fwe": 1,
+    "qa_1": 1,
+    "qa_2": 1
+   },
+   "loads": "recipe.json:data",
+   "budget_unit": "input_tokens",
+   "loss_reduction": "global_example_mean",
+   "phase_order": "balanced_40_60_then_independent_shuffle",
+   "context_language_loss": {
+    "weight": 1.0,
+    "tasks": [
+     "cwe",
+     "fwe",
+     "mkvt",
+     "niah_multikey_1",
+     "niah_multikey_2",
+     "niah_multikey_3",
+     "niah_multiquery",
+     "niah_multivalue",
+     "niah_single_1",
+     "niah_single_2",
+     "niah_single_3",
+     "qa_1",
+     "qa_2",
+     "vt"
+    ],
+    "reduction": "global_example_mean"
+   },
+   "objective_variant": "answer-plus-context-language-weight1-20260925-v1",
+   "attention_window_policy": "pretrained_2048_posttrained_576"
+  },
+  "seed": 100,
+  "data": "@data:posttrain-v1/data/joint-s100",
+  "ssa_training": null,
+  "wandb": "<wandb>",
+  "model": {
+   "architecture": "transformer",
+   "reader": {
+    "vocab_size": 32000,
+    "max_seq_len": 8192,
+    "n_layers": 24,
+    "d_model": 1024,
+    "n_heads": 4,
+    "d_ff": 3616,
+    "dropout": 0.1,
+    "rope_theta": 10000.0,
+    "attention_mode": "standard",
+    "attention_multiplier": 1.0,
+    "input_conv_width": 0,
+    "attention_window": 576
+   }
+  },
+  "stage": "finetune"
+ },
+ "recorded_digest": "b9a64da7043cf11448c2104f1080aa6de7a02a56906d33213245b7f87377a183"
+}

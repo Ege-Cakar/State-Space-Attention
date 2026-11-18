@@ -1,0 +1,24 @@
+{
+ "id": "data/khop-atomic",
+ "kind": "data",
+ "producer": "heldout",
+ "inputs": [
+  "@data:posttrain-v1/data/prepared/khop-n100/test",
+  "@data:posttrain-v1/data/prepared/khop-n256/test",
+  "@data:posttrain-v1/data/prepared/khop-n512/test",
+  "@data:posttrain-v1/data/prepared/khop-n1024/test"
+ ],
+ "joint": "@data:khop-bpe24960/data/joint-s100",
+ "requires": [
+  "data/posttrain-v1",
+  "data/khop-bpe24960"
+ ],
+ "about": "One token per symbol: the khop-bpe24960 training set (data/joint-s100) and the four posttrain-v1 k-hop test sets.",
+ "content_digests": {
+  "khop-atomic/data/heldout/n100": "26d96efdf8e0401c8cb5dfad152d894bed73af9f5380f4c554cf46f6e99df8d5",
+  "khop-atomic/data/heldout/n1024": "50d6d90f527ecd02e16b0548030a71e8e686ab04da7117fd2ba346990c6ac3fa",
+  "khop-atomic/data/heldout/n256": "2c9a0432610ea339e17c0dc9cf50bf41eedb337493555acea3b5619c0e6ebd70",
+  "khop-atomic/data/heldout/n512": "375956178ceb75bd481f3a6d5c08788030abcd91d10dfe0f1018407826d2e314",
+  "khop-atomic/data/joint-s100": "b72cfed9c862419506c0ac3ec86a438d402fe552034ba2f637821074f508c0e9"
+ }
+}

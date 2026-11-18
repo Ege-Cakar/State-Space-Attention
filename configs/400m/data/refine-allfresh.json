@@ -1,0 +1,18 @@
+{
+ "id": "data/refine-allfresh",
+ "kind": "data",
+ "producer": "matched_data",
+ "mode": "all-fresh",
+ "cells": 56,
+ "requires": [
+  "data/posttrain-v1"
+ ],
+ "about": "Refinement mixture: 399,360 fresh examples (four times each pilot cell), new against every pilot train/validation/test case.",
+ "content_digests": {
+  "refine-allfresh/data/cells/khop-n100/prepared": "1891b7bf5815d82d18b1813f7f1425afee3ad92907ce2f3263a8d3aa231204c5",
+  "refine-allfresh/data/cells/khop-n1024/prepared": "a878427be3f076fba7602d6b380017cfe2255e44141dffdeae10820be97b2dc7",
+  "refine-allfresh/data/cells/khop-n256/prepared": "3f0fb549420560aefefdab57b1db1d748bbb4db9e67f3e7c01c9f49c098020e0",
+  "refine-allfresh/data/cells/khop-n512/prepared": "9a8465c137ff6dbed5ff9f51faaa89a1a8c1dd2886fd8930601c125d637600b4",
+  "refine-allfresh/data/joint-s100": "0c25cd3c88380f3564a4255b476a3fc43a820b784f583aedaa8680e4eea2b749"
+ }
+}

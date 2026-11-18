@@ -1,0 +1,10 @@
+{
+ "id": "eval/pilot/ssa-scorer4x896/parent",
+ "kind": "eval",
+ "train": "posttrain/pilot/ssa-scorer4x896",
+ "step": "parent",
+ "indices": [
+  0,
+  1
+ ]
+}

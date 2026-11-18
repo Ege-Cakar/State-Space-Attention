@@ -1,0 +1,23 @@
+{
+ "id": "data/slimpajama-15b",
+ "kind": "data",
+ "producer": "stream",
+ "spec": {
+  "dataset": "gmongaras/SlimPajama-627B_Reupload",
+  "dataset_revision": "c34c22dbb10ae6b264a2f357a909d1a537141b36",
+  "split": "train",
+  "tokenizer": "mistralai/Mistral-7B-v0.1",
+  "tokenizer_revision": "27d67f1b5f57dc0953326b2601d68371d40ea8da",
+  "text_field": "text",
+  "skip_documents": 0,
+  "shuffle_buffer": 100000,
+  "seed": 100,
+  "add_bos_token": true,
+  "add_eos_token": true,
+  "total_content_tokens": 15000000000
+ },
+ "about": "Pretraining stream: 15e9 content tokens of SlimPajama, Mistral-7B-v0.1 tokens with BOS and EOS, shuffle buffer 100,000, seed 100.",
+ "content_digests": {
+  "slimpajama-15b": "f886fab04aa42c7dc916984c871d3cc8681923e05f7c8a01bb64c2d16d53ce52"
+ }
+}

@@ -1,0 +1,338 @@
+{
+ "id": "data/khop-monitor",
+ "kind": "data",
+ "producer": "monitors",
+ "monitors": [
+  {
+   "index": 0,
+   "kind": "loss",
+   "source": "@data:language-test"
+  },
+  {
+   "index": 1,
+   "kind": "loss",
+   "source": "@data:language-test"
+  },
+  {
+   "index": 2,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b4-c2048/validation"
+  },
+  {
+   "index": 3,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b4-c4096/validation"
+  },
+  {
+   "index": 4,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b4-c8192/validation"
+  },
+  {
+   "index": 5,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b8-c2048/validation"
+  },
+  {
+   "index": 6,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b8-c4096/validation"
+  },
+  {
+   "index": 7,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b8-c8192/validation"
+  },
+  {
+   "index": 8,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b16-c2048/validation"
+  },
+  {
+   "index": 9,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b16-c4096/validation"
+  },
+  {
+   "index": 10,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b16-c8192/validation"
+  },
+  {
+   "index": 11,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b24-c2048/validation"
+  },
+  {
+   "index": 12,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b24-c4096/validation"
+  },
+  {
+   "index": 13,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k4-b24-c8192/validation"
+  },
+  {
+   "index": 14,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k8-b8-c2048/validation"
+  },
+  {
+   "index": 15,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k8-b8-c4096/validation"
+  },
+  {
+   "index": 16,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k8-b8-c8192/validation"
+  },
+  {
+   "index": 17,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k16-b16-c2048/validation"
+  },
+  {
+   "index": 18,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k16-b16-c4096/validation"
+  },
+  {
+   "index": 19,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/mkvt-k16-b16-c8192/validation"
+  },
+  {
+   "index": 20,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l64-p4/validation"
+  },
+  {
+   "index": 21,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l128-p8/validation"
+  },
+  {
+   "index": 22,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l256-p16/validation"
+  },
+  {
+   "index": 23,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l512-p64/validation"
+  },
+  {
+   "index": 24,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l1024-p64/validation"
+  },
+  {
+   "index": 25,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l1024-p128/validation"
+  },
+  {
+   "index": 26,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l2048-p128/validation"
+  },
+  {
+   "index": 27,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/bridged/mqar-l4096-p128/validation"
+  },
+  {
+   "index": 32,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_1-c4096/validation"
+  },
+  {
+   "index": 33,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_1-c8192/validation"
+  },
+  {
+   "index": 34,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_2-c4096/validation"
+  },
+  {
+   "index": 35,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_2-c8192/validation"
+  },
+  {
+   "index": 36,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_3-c4096/validation"
+  },
+  {
+   "index": 37,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_single_3-c8192/validation"
+  },
+  {
+   "index": 38,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_1-c4096/validation"
+  },
+  {
+   "index": 39,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_1-c8192/validation"
+  },
+  {
+   "index": 40,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_2-c4096/validation"
+  },
+  {
+   "index": 41,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_2-c8192/validation"
+  },
+  {
+   "index": 42,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_3-c4096/validation"
+  },
+  {
+   "index": 43,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multikey_3-c8192/validation"
+  },
+  {
+   "index": 44,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multivalue-c4096/validation"
+  },
+  {
+   "index": 45,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multivalue-c8192/validation"
+  },
+  {
+   "index": 46,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multiquery-c4096/validation"
+  },
+  {
+   "index": 47,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/niah_multiquery-c8192/validation"
+  },
+  {
+   "index": 48,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/vt-c4096/validation"
+  },
+  {
+   "index": 49,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/vt-c8192/validation"
+  },
+  {
+   "index": 50,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/cwe-c4096/validation"
+  },
+  {
+   "index": 51,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/cwe-c8192/validation"
+  },
+  {
+   "index": 52,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/fwe-c4096/validation"
+  },
+  {
+   "index": 53,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/fwe-c8192/validation"
+  },
+  {
+   "index": 54,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/qa_1-c4096/validation"
+  },
+  {
+   "index": 55,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/qa_1-c8192/validation"
+  },
+  {
+   "index": 56,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/qa_2-c4096/validation"
+  },
+  {
+   "index": 57,
+   "kind": "task",
+   "source": "@data:posttrain-v1/data/prepared/qa_2-c8192/validation"
+  }
+ ],
+ "requires": [
+  "data/posttrain-v1",
+  "data/language-test"
+ ],
+ "about": "Monitoring subsets for the baseline k-hop stage: the first 65,536 language-test tokens, and the first 16 validation rows of each task cell (index = position in the k-hop evaluation list).",
+ "content_digests": {
+  "khop-monitor/data/monitor/000": "d6788cc892c2faba92ed83830b3cf516ab2c35bd5f3514ee3b03e580d7697353",
+  "khop-monitor/data/monitor/001": "d6788cc892c2faba92ed83830b3cf516ab2c35bd5f3514ee3b03e580d7697353",
+  "khop-monitor/data/monitor/002": "53870c9047a664407952d166f0ebe6863c5323e7b65b560c02e15e83495919ec",
+  "khop-monitor/data/monitor/003": "97476d4b9d8f1ef8ae7c3d4634636712e837bfa83753c5daf45908b2ce0ada50",
+  "khop-monitor/data/monitor/004": "ebbdba154b972d3eb06e55bdf8df479be115d509018ec627841582aad7e94c07",
+  "khop-monitor/data/monitor/005": "066e8b4baf1cf0eb3e55d2f4009499a42e99da24fdbbf001a7de5db2cd67f8bc",
+  "khop-monitor/data/monitor/006": "7e44a94771a5a0b971f24537c33d2589b6f32c440f69fc4824dd3e2adcacb44e",
+  "khop-monitor/data/monitor/007": "62f31e139668cb613fe62b81c870c6b4695352fdf6b07a0f6c854dee16a98714",
+  "khop-monitor/data/monitor/008": "aa82e1438704c78b60839f726a0f88a3a525f4694e244a198e27626b309d096a",
+  "khop-monitor/data/monitor/009": "59e867f24dda86fb044746ee023c0852cb28ef0fd6a862cb8ab650e604be5300",
+  "khop-monitor/data/monitor/010": "74eb04cc51d14ff1b8aba7881391f3e279a7c6f33fbdf6c42df4879c14e8be5b",
+  "khop-monitor/data/monitor/011": "72e1baa566567bbc60a041fa0eca49a103ef79f7c64ca27a1089e800d73209a9",
+  "khop-monitor/data/monitor/012": "ad3d8187cfa93570f51b5158b7d05aaa0701ecebfaa7183aecabd8c451fb8c1a",
+  "khop-monitor/data/monitor/013": "948c660b026397fab11e5f956eba382d07b36cd7c7fff2288030ceb2287ff7b6",
+  "khop-monitor/data/monitor/014": "c4d92a23b86c8c4eca6ea9402c2cffe7bcdef5b1064858f2c2533fbe98dd3e65",
+  "khop-monitor/data/monitor/015": "2fec83eef6f2d9f54cb60ccd6e2968ba3bcd25982d9b3b251acd26a070d29c1b",
+  "khop-monitor/data/monitor/016": "683e9c690508ca5f2fac477d26cf2211e4af5cef53bc876db00a2b77e4592f4f",
+  "khop-monitor/data/monitor/017": "5bfdd3084de2a927718d82ad2e6e82b847187178583b29c075fef4f4f9cbca75",
+  "khop-monitor/data/monitor/018": "a9f172bc0db1efaa848e31f94f7671aff2be453833a84811b9f06a6c84f8d6ff",
+  "khop-monitor/data/monitor/019": "b86eb7f72e98ce857e6dd8e5a7e8130294699c019bbdf7ea798285c12f3c74f8",
+  "khop-monitor/data/monitor/020": "5aeeeb2c02a04f64b3140fd9414b61dfeb3436b8ec5fc111fd6975b508eb8dda",
+  "khop-monitor/data/monitor/021": "de302c09d0e684d97ee2412f60130ecef071cde15597f90f3e190c8dc44ddc4e",
+  "khop-monitor/data/monitor/022": "28e51abc3332c8d8d59eca14295f48eacbf7261eec16730bd593bbba8c43be7c",
+  "khop-monitor/data/monitor/023": "9384bc46e191b826547a327d0af427b8ed2875954d7652d595a7fa534608b111",
+  "khop-monitor/data/monitor/024": "96d30bc5743ea5ddd16a16a2605a21bf8e8095783e50e9cdde3af418a8421299",
+  "khop-monitor/data/monitor/025": "c604936ae53dc5841f0356edfd181b9731355b27201cd3898d188533bcf7c9d2",
+  "khop-monitor/data/monitor/026": "4f5a5b3fd30817e1076603f2af3d6f6625a7621be45e2dea122f512cd48442a2",
+  "khop-monitor/data/monitor/027": "26e675f67c7db9b64aaf2cc11dd7071c1035a1587e1bf1639db62b5b3e6b4b10",
+  "khop-monitor/data/monitor/032": "1466d7fef96c070bf1144cbaf88c5e4a561bc9b870ffdf2292b2244fe1302750",
+  "khop-monitor/data/monitor/033": "5bbd4d3680cd0db5d1b5c241cde3e0496545f5a51df8f568bfe2b0b0cf070f7f",
+  "khop-monitor/data/monitor/034": "f014458196655e276a6055d736a158d8e63b68501ce933301ab705107ce6491b",
+  "khop-monitor/data/monitor/035": "0fb5d5a6f26063501197f8a58737736483b8fbe025532964443bd886a6c27a06",
+  "khop-monitor/data/monitor/036": "a6aead88d0fd39155fad3771ab7b17ef8f7b9d853a8b8d63e23c0642c2542724",
+  "khop-monitor/data/monitor/037": "34c5d8bc8c4ba1ab210216196049da42ca9296f701d87bbd0789a065b1a8e55b",
+  "khop-monitor/data/monitor/038": "822b350f3d73d2c259fce03ea0fa6e6b57396e4e48bf1a0f66cf540b7a16675f",
+  "khop-monitor/data/monitor/039": "cbce2ca3c2c9cbd4af98863757098b133f71cdea4d15d604ac1cfd589f9890b7",
+  "khop-monitor/data/monitor/040": "611eb62a2ba1dd86ea1837eeafb06a33e6390eb044d219cf4e3ff7f0062c37c7",
+  "khop-monitor/data/monitor/041": "04ac50f3b4b48fbf471a5f457ec201bfd97225df5866ea8baf9f52525c711200",
+  "khop-monitor/data/monitor/042": "cad92278bb944c5a4564d68971292df48d1bfdf3d176ecf4e396cb198987bdbd",
+  "khop-monitor/data/monitor/043": "067db9eeb2db60960f3944c0d51ba2a7b21c4f5f07c9d2bf3db4888f9ce3627f",
+  "khop-monitor/data/monitor/044": "84853ca83408a23c8783fe62f1fcae77d89a6626d2bffcfcbf45a7e9f0ffa274",
+  "khop-monitor/data/monitor/045": "143c720ef256de24481d3bb0be2f6db184eec708a34dd4bc811a60eba52bd084",
+  "khop-monitor/data/monitor/046": "1507f6d44c0f0796b8e6d7f6a5cada48b8debf7de863716489440a4bc2bf82fd",
+  "khop-monitor/data/monitor/047": "61e55ea4ac89cfce53a986d04d29b8b9317d04219d4be6b1b82af269e8f38851",
+  "khop-monitor/data/monitor/048": "d15c210ce0eea428d0a44aff839f7282ab0613d812b5ea987a783eeeccdf2c87",
+  "khop-monitor/data/monitor/049": "76f862e6489ca3daab0045f0714e60a1b065ca0b180cee24dda9e76c26766949",
+  "khop-monitor/data/monitor/050": "398a73dc6ae7996062329ca4c0311a971f769bd96a79da21543cf1cc3a8d13aa",
+  "khop-monitor/data/monitor/051": "34f4f38c152a3a2a85650721030923f1b1b29e3fe9eb36f4ee6b10c788a65f22",
+  "khop-monitor/data/monitor/052": "4519683452a3d25526eb89417c2cc1caedec44961d2bc34c2e9e416fc5c5cb23",
+  "khop-monitor/data/monitor/053": "04b4d3bfbb49f7d5adca92bd90104393f86f3474f3bccd960cd9d770f050ae15",
+  "khop-monitor/data/monitor/054": "7c786224b6be1717445bb5771f99c00edbedd1672052303d16a225bff92c0832",
+  "khop-monitor/data/monitor/055": "985822713eb19f8efe596ae028e45baf9c2dff189cce3ad86992d8f0008dadd5",
+  "khop-monitor/data/monitor/056": "fda90670be25bf889f0fb4833c3356483c556a830150ec7301139cb6729ad672",
+  "khop-monitor/data/monitor/057": "3f9f9ab1408033bb39c3156f0cab9b06d7c6789662e4ae48d45e851b32f1d51e"
+ }
+}

@@ -1,0 +1,26 @@
+{
+ "id": "data/khop-fresh",
+ "kind": "data",
+ "producer": "fresh",
+ "tranche": "@data:khop-n256",
+ "inputs": [
+  "@data:posttrain-v1/data/prepared/khop-n256/train",
+  "@data:posttrain-v1/data/prepared/khop-n256/validation",
+  "@data:posttrain-v1/data/prepared/khop-n256/test",
+  "@data:khop-atomic/data/joint-s100",
+  "@data:refine-allfresh/data/cells/khop-n256/prepared",
+  "@data:khop-n256/data/test",
+  "@data:khop-atomic/data/heldout/n100",
+  "@data:khop-atomic/data/heldout/n256",
+  "@data:khop-atomic/data/heldout/n512",
+  "@data:khop-atomic/data/heldout/n1024"
+ ],
+ "requires": [
+  "data/khop-n256",
+  "data/khop-atomic"
+ ],
+ "about": "Second k-hop tranche: 28,160 examples, seed 200, new against khop-n256 and the listed corpora.",
+ "content_digests": {
+  "khop-fresh/data/train": "b19a3e733cf0ba01e6fc85a3567b9a43db3a6bb5b734a13dec1bb543eda061ce"
+ }
+}

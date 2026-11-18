@@ -1,0 +1,12 @@
+{
+ "id": "eval/khop/transformer-576/fresh/440",
+ "kind": "eval",
+ "train": "posttrain/khop/transformer-576/fresh",
+ "step": "final",
+ "indices": [
+  0
+ ],
+ "sidecars": {
+  "0": "evaluate_with_hops"
+ }
+}

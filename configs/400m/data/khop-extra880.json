@@ -1,0 +1,21 @@
+{
+ "id": "data/khop-extra880",
+ "kind": "data",
+ "producer": "extra880",
+ "inputs": [
+  "@data:khop-fresh/data/train",
+  "@data:khop-n256/data/test",
+  "@data:khop-atomic/data/heldout/n100",
+  "@data:khop-atomic/data/heldout/n256",
+  "@data:khop-atomic/data/heldout/n512",
+  "@data:khop-atomic/data/heldout/n1024",
+  "@data:khop-n256/data/validation"
+ ],
+ "requires": [
+  "data/khop-fresh"
+ ],
+ "about": "Third k-hop tranche: 56,320 examples, seed 300, new against the listed corpora and, transitively, every corpus their provenance lists.",
+ "content_digests": {
+  "khop-extra880/data/train": "4d35a990be0c85bd598abb12bfb6e0da77b6bb033f6806594c5e626a7352eddb"
+ }
+}

@@ -1,0 +1,12 @@
+{
+ "id": "eval/khop/ssa-trainable/fresh/440",
+ "kind": "eval",
+ "train": "posttrain/khop/ssa-trainable/fresh",
+ "step": "final",
+ "indices": [
+  0
+ ],
+ "sidecars": {
+  "0": "evaluate_with_hops_generate"
+ }
+}

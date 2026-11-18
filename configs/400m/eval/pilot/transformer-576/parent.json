@@ -1,0 +1,10 @@
+{
+ "id": "eval/pilot/transformer-576/parent",
+ "kind": "eval",
+ "train": "posttrain/pilot/transformer-576",
+ "step": "parent",
+ "indices": [
+  0,
+  1
+ ]
+}
