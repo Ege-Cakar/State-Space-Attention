@@ -1,0 +1,21 @@
+{
+ "id": "diagnostics/window-size/learned-memory",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/window_conversion.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/khop/ssa-trainable/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--contexts",
+  "2048",
+  "8192",
+  "--cap",
+  "2032"
+ ],
+ "outputs": [
+  "summary.json"
+ ]
+}

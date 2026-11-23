@@ -2,7 +2,7 @@
 import copy
 from fractions import Fraction
 from pathlib import Path
-from . import fresh_continuation
+from . import fresh_continuation, khop_haystack
 from .reader_lr_ablation import validate as validate_lr_ablation,validate_extension_parent
 
 RECIPE = 'khop-matched50-20261009-v1'
@@ -13,7 +13,7 @@ SELECTIVE = 'selective-memory-20261010-v1'
 
 
 def is_matched(cfg):
-    return fresh_continuation.is_fresh(cfg) or cfg['protocol'].get('recipe') in (RECIPE, EXTENSION, HIGHER, CUED, SELECTIVE)
+    return fresh_continuation.is_fresh(cfg) or cfg['protocol'].get('recipe') in (RECIPE, EXTENSION, HIGHER, CUED, SELECTIVE, khop_haystack.RECIPE)
 
 
 def make_config(parent, root, arm, reader_sha):
@@ -83,12 +83,17 @@ def make_selective(parent,root,arm,reader_sha,variant,benchmark_sha256):
 
 
 def schedule_fraction(cfg):
-    if cfg['protocol'].get('recipe') in (HIGHER,CUED,SELECTIVE):
+    if cfg['protocol'].get('recipe') in (HIGHER,CUED,SELECTIVE,khop_haystack.RECIPE):
         return Fraction(cfg['protocol']['soft_updates'],cfg['max_steps'])
     return cfg['soft_fraction']
 
 
 def validate_config(cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_config(cfg)
+    if khop_haystack.KEY in cfg['protocol']:
+        return khop_haystack.validate_config(cfg)
     if 'lr_history_match' in cfg['protocol']:
         from .lr_history_match import validate_config as replay
         return replay(cfg)
@@ -139,6 +144,11 @@ def validate_config(cfg):
 
 
 def validate_parent(checkpoint, cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_parent(checkpoint, cfg)
+    if khop_haystack.KEY in cfg['protocol']:
+        return khop_haystack.validate_parent(checkpoint, cfg)
     if 'lr_history_match' in cfg['protocol']:
         from .lr_history_match import validate_parent as replay
         return replay(checkpoint, cfg)

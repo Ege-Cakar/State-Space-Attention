@@ -1,15 +1,16 @@
 # 400M configs
 
-Every 400M run behind the paper's tables: the data it reads, the 8 pretraining runs, the 46
-post-training stages and the evaluations. One JSON file per config; its id is its path here without
+Every 400M run behind the paper's tables: the data it reads, the 8 pretraining runs, the 70
+post-training stages, the evaluations and the diagnostics run on trained checkpoints. One JSON file per config; its id is its path here without
 `.json` (e.g. `posttrain/khop/ssa-frozen/extra880`).
 
 | Directory | Contents |
 |---|---|
 | `data/` | Data products. `producer` names the library step that writes `D/<name>/`; `inputs` and `requires` name the products it reads; `content_digests` holds the content digest of each recorded corpus |
 | `pretrain/` | Pretraining runs: the complete `config` (data path and W&B are added at run time) |
-| `posttrain/` | Post-training stages: `pilot/`, `refine/`, `khop/<model>/{original,fresh,extra880}` |
-| `eval/` | Evaluations: `eval/<stage>/<step>.json` scores `indices` of the stage's suite at `step` (`final`, `parent` or an update count) |
+| `posttrain/` | Post-training stages: `pilot/`, `refine/`, `khop/<model>/{original,fresh,extra880}`, the component ablations `ablation/<arm>`, the DMS and DCP chains `{dms,dcp}/<stage>`, DCP's gamma calibration `dcp-calibration/gamma-<g>` and k-hop inside 8K inputs `haystack/<model>/<arm>` |
+| `eval/` | Evaluations: `eval/<stage>/<step>.json` scores `indices` of the stage's suite at `step` (`final`, `parent` or an update count). With `kv_eviction` (`eviction/`, `dms/`, `dcp/`) the cells are decoded under that cache-eviction policy and written to `O/<id>/`; with `tests` (`haystack/`) the config names its own test sets and decoder |
+| `diagnostics/` | One script under `experiments/diagnostics/` run on finished checkpoints: `checkpoints` and `data` map the script's flags to training configs (their final checkpoint) and data products; complete when every file of `outputs` exists in `O/<id>/` |
 | `suites/` | Evaluation lists named by the stages (`evaluations`) |
 | `inputs/` | Builder inputs: the post-training data recipe, the pilot recipe and the SSA recovery policy |
 
@@ -19,7 +20,8 @@ function the builder names (see `derive` in `experiments/config_400m.py`); `expe
 data paths written `@data:...`, sha256 pins written `<sha256>` and W&B written `<wandb>`, and
 `recorded_digest` is the digest of the run's recorded config in the same form. The runner refuses a
 derived config that differs from `expect`. `resources` holds the recorded GPU count and micro-batch
-(and `retain_every`, the checkpoint retention that keeps the `readouts`).
+(and `retain_every`, the checkpoint retention that keeps the `readouts`; `stop_after`, for a run that stops early on
+purpose and is complete at that update).
 
 ## Chain
 
@@ -36,6 +38,21 @@ is one of the corpora the three N=256 k-hop tranches are drawn new against.
 `posttrain/khop/ssa-frozen/*` also reads the built configs of `posttrain/khop/ssa-trainable/{original,fresh}`
 (the frozen-scorer replay of the same recipe); `run-chain` builds those plans first. `pilot/ssa-equal-recovery` and
 the `ssa-scorer4x896` chain end at the pilot and refinement.
+
+```
+pretrain/ssa -> posttrain/ablation/<arm>
+pretrain/transformer-2k -> posttrain/{dms,dcp}/pilot -> refine -> khop-original -> khop-fresh -> khop-extra880
+pretrain/transformer-2k -> posttrain/dcp-calibration/gamma-<g> -> diagnostics/dcp-calibration/decision
+data/slimpajama-15b, data/language-test -> data/khop-haystack-filler -> data/khop-haystack
+                                        -> data/khop-haystack-fresh-filler -> data/khop-haystack-fresh
+posttrain/refine/<model> -> posttrain/haystack/<model>/from-mixed -> from-mixed-continued
+posttrain/khop/<model>/extra880 -> posttrain/haystack/<model>/from-khop
+```
+
+An ablation arm is `pilot/ssa-equal-recovery` with one declared change (`args.ablation`). A DMS or DCP stage is the
+`transformer-2k` stage named by `args.reference` with eviction gates added to the model, so it reads that stage's
+built config, as the frozen replay does. A `haystack` stage pins `posttrain/khop/<model>/original` as its
+reference recipe in the same way.
 
 ## Running
 

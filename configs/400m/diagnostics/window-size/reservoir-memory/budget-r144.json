@@ -1,0 +1,35 @@
+{
+ "id": "diagnostics/window-size/reservoir-memory/budget-r144",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/fixed_window.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/khop/ssa-trainable/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--context",
+  "8192",
+  "--budget",
+  "144",
+  "--rule",
+  "reservoir",
+  "--windows",
+  "1",
+  "5",
+  "9",
+  "13",
+  "17",
+  "25",
+  "35",
+  "71",
+  "--cap",
+  "2032",
+  "--seed",
+  "0"
+ ],
+ "outputs": [
+  "summary.json"
+ ]
+}

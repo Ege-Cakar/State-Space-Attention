@@ -1,0 +1,23 @@
+{
+ "id": "infer-grid-64k",
+ "about": "Inference cells at 64K, six shapes: fast Transformer decoder and SSA decoder with the 32-chunk-block prompt read.",
+ "entry": "experiments/diagnostics/cost_grid.py",
+ "args": [
+  "--timeout",
+  "1800"
+ ],
+ "cells": [
+  "infer-fast-3m-t65536-transformer",
+  "infer-fast-3m-t65536-ssa-block32",
+  "infer-fast-25m-t65536-transformer",
+  "infer-fast-25m-t65536-ssa-block32",
+  "infer-fast-85m-t65536-transformer",
+  "infer-fast-85m-t65536-ssa-block32",
+  "infer-fast-314m-t65536-transformer",
+  "infer-fast-314m-t65536-ssa-block32",
+  "infer-fast-400m-t65536-transformer",
+  "infer-fast-400m-t65536-ssa-block32",
+  "infer-fast-1b-t65536-transformer",
+  "infer-fast-1b-t65536-ssa-block32"
+ ]
+}

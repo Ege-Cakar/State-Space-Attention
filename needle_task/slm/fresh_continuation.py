@@ -136,6 +136,12 @@ def validate_parent(checkpoint,cfg):
 
 
 def validate_optimizer_scales(optimizer,cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_optimizer_scales(optimizer,cfg)
+    if 'khop_haystack' in cfg['protocol']:
+        from .khop_haystack import validate_optimizer_scales as haystack
+        return haystack(optimizer,cfg)
     if 'khop_extra_data' in cfg['protocol']:
         from .khop_extra_data import validate_optimizer_scales as extra
         return extra(optimizer,cfg)
@@ -153,6 +159,12 @@ def validate_optimizer_scales(optimizer,cfg):
 
 
 def validate_corpus(corpus,cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_corpus(corpus,cfg)
+    if 'khop_haystack' in cfg['protocol']:
+        from .khop_haystack import validate_corpus as haystack
+        return haystack(corpus,cfg)
     if not is_fresh(cfg):return
     from .mix import _records
     validate_config(cfg);spec=cfg['protocol']['fresh_data'];rows=_records(corpus)

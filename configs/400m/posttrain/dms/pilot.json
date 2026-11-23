@@ -1,0 +1,268 @@
+{
+ "id": "posttrain/dms/pilot",
+ "kind": "posttrain",
+ "parent": "pretrain/transformer-2k",
+ "builder": "learned_eviction",
+ "args": {
+  "method": "dms",
+  "stage": "pilot",
+  "reference": "posttrain/pilot/transformer-2k",
+  "eviction": {
+   "window": 256,
+   "tau": 0.1,
+   "logit_scale": 100.0,
+   "logit_offset": 5.0,
+   "final_cr": 24.87460815047022,
+   "cr_updates": 2387
+  }
+ },
+ "evaluations": "mixed58",
+ "resources": {
+  "nproc_per_node": 2,
+  "micro_batch_size": 1,
+  "retain_every": 1560
+ },
+ "readouts": [
+  1560
+ ],
+ "expect": {
+  "family": "multitask",
+  "context": 8192,
+  "total_tokens": null,
+  "max_steps": 1560,
+  "global_batch_tokens": 524288,
+  "soft_fraction": 0.4,
+  "optimizer": {
+   "lr": 0.0001,
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "weight_decay": 0.01,
+   "eps": 1e-08,
+   "warmup_steps": 156,
+   "min_lr_ratio": 0.0,
+   "clip_norm": 1.0,
+   "decay": "hf_trainer"
+  },
+  "precision": "bfloat16",
+  "micro_batch_size": 1,
+  "grad_checkpoint": true,
+  "checkpoint_every": 312,
+  "retain_checkpoints": true,
+  "data_order": "stored",
+  "protocol": {
+   "recipe": "400m-posttrain-equal-family-v2-20260923",
+   "tasks": [
+    "mkvt",
+    "mqar",
+    "khop",
+    "niah_single_1",
+    "niah_single_2",
+    "niah_single_3",
+    "niah_multikey_1",
+    "niah_multikey_2",
+    "niah_multikey_3",
+    "niah_multivalue",
+    "niah_multiquery",
+    "vt",
+    "cwe",
+    "fwe",
+    "qa_1",
+    "qa_2"
+   ],
+   "task_example_weights": {
+    "mkvt": 13,
+    "mqar": 13,
+    "khop": 13,
+    "niah_single_1": 1,
+    "niah_single_2": 1,
+    "niah_single_3": 1,
+    "niah_multikey_1": 1,
+    "niah_multikey_2": 1,
+    "niah_multikey_3": 1,
+    "niah_multivalue": 1,
+    "niah_multiquery": 1,
+    "vt": 1,
+    "cwe": 1,
+    "fwe": 1,
+    "qa_1": 1,
+    "qa_2": 1
+   },
+   "loads": "recipe.json:data",
+   "budget_unit": "input_tokens",
+   "loss_reduction": "global_example_mean",
+   "phase_order": "balanced_40_60_then_independent_shuffle",
+   "context_language_loss": {
+    "weight": 1.0,
+    "tasks": [
+     "cwe",
+     "fwe",
+     "mkvt",
+     "niah_multikey_1",
+     "niah_multikey_2",
+     "niah_multikey_3",
+     "niah_multiquery",
+     "niah_multivalue",
+     "niah_single_1",
+     "niah_single_2",
+     "niah_single_3",
+     "qa_1",
+     "qa_2",
+     "vt"
+    ],
+    "reduction": "global_example_mean"
+   },
+   "objective_variant": "answer-plus-context-language-weight1-20260925-v1",
+   "learned_eviction": {
+    "version": "learned-eviction-20261113-v1",
+    "method": "dms",
+    "stage": "pilot",
+    "prior_updates": 0,
+    "trim_padding": true,
+    "reference_config_json": {
+     "checkpoint_every": 312,
+     "context": 8192,
+     "data": "@data:posttrain-v1/data/joint-s100",
+     "data_order": "stored",
+     "family": "multitask",
+     "global_batch_tokens": 524288,
+     "grad_checkpoint": true,
+     "max_steps": 1560,
+     "micro_batch_size": 1,
+     "model": {
+      "architecture": "transformer",
+      "reader": {
+       "attention_mode": "standard",
+       "attention_multiplier": 1.0,
+       "d_ff": 3616,
+       "d_model": 1024,
+       "dropout": 0.1,
+       "input_conv_width": 0,
+       "max_seq_len": 8192,
+       "n_heads": 4,
+       "n_layers": 24,
+       "rope_theta": 10000.0,
+       "vocab_size": 32000
+      }
+     },
+     "optimizer": {
+      "betas": [
+       0.9,
+       0.95
+      ],
+      "clip_norm": 1.0,
+      "decay": "hf_trainer",
+      "eps": 1e-08,
+      "lr": 0.0001,
+      "min_lr_ratio": 0.0,
+      "warmup_steps": 156,
+      "weight_decay": 0.01
+     },
+     "precision": "bfloat16",
+     "protocol": {
+      "budget_unit": "input_tokens",
+      "context_language_loss": {
+       "reduction": "global_example_mean",
+       "tasks": [
+        "cwe",
+        "fwe",
+        "mkvt",
+        "niah_multikey_1",
+        "niah_multikey_2",
+        "niah_multikey_3",
+        "niah_multiquery",
+        "niah_multivalue",
+        "niah_single_1",
+        "niah_single_2",
+        "niah_single_3",
+        "qa_1",
+        "qa_2",
+        "vt"
+       ],
+       "weight": 1.0
+      },
+      "loads": "recipe.json:data",
+      "loss_reduction": "global_example_mean",
+      "objective_variant": "answer-plus-context-language-weight1-20260925-v1",
+      "phase_order": "balanced_40_60_then_independent_shuffle",
+      "recipe": "400m-posttrain-equal-family-v2-20260923",
+      "task_example_weights": {
+       "cwe": 1,
+       "fwe": 1,
+       "khop": 13,
+       "mkvt": 13,
+       "mqar": 13,
+       "niah_multikey_1": 1,
+       "niah_multikey_2": 1,
+       "niah_multikey_3": 1,
+       "niah_multiquery": 1,
+       "niah_multivalue": 1,
+       "niah_single_1": 1,
+       "niah_single_2": 1,
+       "niah_single_3": 1,
+       "qa_1": 1,
+       "qa_2": 1,
+       "vt": 1
+      },
+      "tasks": [
+       "mkvt",
+       "mqar",
+       "khop",
+       "niah_single_1",
+       "niah_single_2",
+       "niah_single_3",
+       "niah_multikey_1",
+       "niah_multikey_2",
+       "niah_multikey_3",
+       "niah_multivalue",
+       "niah_multiquery",
+       "vt",
+       "cwe",
+       "fwe",
+       "qa_1",
+       "qa_2"
+      ]
+     },
+     "retain_checkpoints": true,
+     "seed": 100,
+     "soft_fraction": 0.4,
+     "ssa_training": null,
+     "stage": "finetune",
+     "total_tokens": null,
+     "wandb": "<wandb>"
+    }
+   }
+  },
+  "seed": 100,
+  "data": "@data:posttrain-v1/data/joint-s100",
+  "ssa_training": null,
+  "wandb": "<wandb>",
+  "stage": "finetune",
+  "model": {
+   "architecture": "transformer_dms",
+   "reader": {
+    "vocab_size": 32000,
+    "max_seq_len": 8192,
+    "n_layers": 24,
+    "d_model": 1024,
+    "n_heads": 4,
+    "d_ff": 3616,
+    "dropout": 0.1,
+    "rope_theta": 10000.0,
+    "attention_mode": "standard",
+    "attention_multiplier": 1.0,
+    "input_conv_width": 0
+   },
+   "eviction": {
+    "window": 256,
+    "tau": 0.1,
+    "logit_scale": 100.0,
+    "logit_offset": 5.0,
+    "final_cr": 24.87460815047022,
+    "cr_updates": 2387
+   }
+  }
+ },
+ "recorded_digest": "c12b9d0db6b29309d1d6dd26b7db74b20ee9ab2f5c6ed335373eddcf7424ffa8"
+}

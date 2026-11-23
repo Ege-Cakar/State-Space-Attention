@@ -1,0 +1,8 @@
+{
+ "id": "diagnostics/dcp-calibration/decision",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/dcp_calibration.py",
+ "checkpoints": {"checkpoint": ["posttrain/dcp-calibration/gamma-0.3", "posttrain/dcp-calibration/gamma-1", "posttrain/dcp-calibration/gamma-3"]},
+ "data": {"corpus": "@data:refine-allfresh/data/joint-s100"},
+ "outputs": ["result.json"]
+}

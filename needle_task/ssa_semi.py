@@ -10,7 +10,7 @@ from .ssa_parallel import TokenScorer
 
 
 def build_semi_model(*, scorer_dim=128, scorer_layers=1, scorer_age_gain=0.0,
-                     scorer_pos_feats=False, device=None, **model_kwargs):
+                     scorer_pos_feats=False, scorer_mode="rescore", device=None, **model_kwargs):
     """Build the actual semi-parallel parameter graph with legacy-exact initialization.
 
     Old token_train built a hidden scorer, initialized the whole model, then discarded
@@ -30,5 +30,6 @@ def build_semi_model(*, scorer_dim=128, scorer_layers=1, scorer_age_gain=0.0,
     del legacy_init
     reader = reader.to(device)
     scorer = TokenScorer(replace(cfg, dropout=0.0), dim=scorer_dim, layers=scorer_layers,
-                         age_gain=scorer_age_gain, pos_feats=scorer_pos_feats).to(device)
+                         age_gain=scorer_age_gain, pos_feats=scorer_pos_feats,
+                         mode=scorer_mode).to(device)
     return reader, scorer

@@ -1,0 +1,28 @@
+{
+ "id": "data/khop-haystack-filler",
+ "kind": "data",
+ "producer": "khop_haystack",
+ "spec": {
+  "kind": "filler",
+  "pretrain": "@data:slimpajama-15b",
+  "reserved": "@data:language-test/selection.json",
+  "blocked": "@data:posttrain-v1/data/source_document_hashes.jsonl",
+  "replay_check_documents": 1000,
+  "after": [],
+  "pools": [
+   [
+    "eval",
+    12000000
+   ],
+   [
+    "train",
+    865000000
+   ]
+  ]
+ },
+ "about": "Filler of k-hop inside 8K inputs: fresh SlimPajama documents (BOS + text + EOS) from replaying the pretraining stream past its cursor and the reserved language-test corpus, skipping task-data and repeated documents; an evaluation pool (at least 12M tokens), then a training pool (at least 865M).",
+ "content_digests": {
+  "khop-haystack-filler/eval": "e1b8a9abb0cb38947b5a6772259e98680b16d2f773df50b66520474253395b81",
+  "khop-haystack-filler/train": "f04d1a5e07b75a0b7ef67c2d71c22f1f63172a7275cf848b21cbeaacc8dff8d0"
+ }
+}

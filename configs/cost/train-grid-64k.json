@@ -1,0 +1,27 @@
+{
+ "id": "train-grid-64k",
+ "about": "The other 64K training cells: Transformer and hard phase of five shapes, soft phase of all six.",
+ "entry": "experiments/diagnostics/cost_grid.py",
+ "args": [
+  "--timeout",
+  "1800"
+ ],
+ "cells": [
+  "train-3m-t65536-full",
+  "train-3m-t65536-hard",
+  "train-25m-t65536-full",
+  "train-25m-t65536-hard",
+  "train-85m-t65536-full",
+  "train-85m-t65536-hard",
+  "train-314m-t65536-full",
+  "train-314m-t65536-hard",
+  "train-1b-t65536-full",
+  "train-1b-t65536-hard",
+  "train-3m-t65536-soft",
+  "train-25m-t65536-soft",
+  "train-85m-t65536-soft",
+  "train-314m-t65536-soft",
+  "train-400m-t65536-soft",
+  "train-1b-t65536-soft"
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "id": "diagnostics/distinct-positions/dcp",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/distinct_positions.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/dcp/khop-extra880"
+ },
+ "data": {
+  "mkvt": [
+   "@data:posttrain-v1/data/prepared/mkvt-k4-b4-c8192/test",
+   "@data:posttrain-v1/data/prepared/mkvt-k4-b8-c8192/test",
+   "@data:posttrain-v1/data/prepared/mkvt-k4-b16-c8192/test",
+   "@data:posttrain-v1/data/prepared/mkvt-k4-b24-c8192/test",
+   "@data:posttrain-v1/data/prepared/mkvt-k8-b8-c8192/test",
+   "@data:posttrain-v1/data/prepared/mkvt-k16-b16-c8192/test"
+  ],
+  "ruler": [
+   "@data:posttrain-v1/data/prepared/niah_single_1-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_single_2-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_single_3-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_multikey_1-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_multikey_2-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_multikey_3-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_multivalue-c8192/test",
+   "@data:posttrain-v1/data/prepared/niah_multiquery-c8192/test",
+   "@data:posttrain-v1/data/prepared/vt-c8192/test",
+   "@data:posttrain-v1/data/prepared/cwe-c8192/test",
+   "@data:posttrain-v1/data/prepared/fwe-c8192/test",
+   "@data:posttrain-v1/data/prepared/qa_1-c8192/test",
+   "@data:posttrain-v1/data/prepared/qa_2-c8192/test"
+  ]
+ },
+ "outputs": [
+  "result.json"
+ ]
+}

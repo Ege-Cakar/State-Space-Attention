@@ -1,0 +1,34 @@
+{
+ "id": "data/khop-haystack-fresh",
+ "kind": "data",
+ "producer": "khop_haystack",
+ "spec": {
+  "kind": "corpora",
+  "priors": [
+   "@data:khop-haystack/data/train",
+   "@data:khop-haystack/data/test-start",
+   "@data:khop-haystack/data/test-uniform"
+  ],
+  "sources": [
+   {
+    "seed": 402,
+    "examples": 112640,
+    "corpora": [
+     {
+      "name": "train",
+      "filler": "@data:khop-haystack-fresh-filler/train",
+      "offset_seed": 412,
+      "placements": [
+       "start",
+       "uniform"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "about": "Second haystack training set (from the k-hop checkpoint, and the continuation to 3,520 updates): 112,640 rows as khop-haystack/data/train with new sources (seeds 402/412, new against khop-haystack and its priors) on the second filler.",
+ "content_digests": {
+  "khop-haystack-fresh/data/train": "1c7fbe885f7bb0161906af29ef633da239f5eab8937607a6a0f2c80f75a184f3"
+ }
+}

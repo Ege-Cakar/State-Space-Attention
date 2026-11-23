@@ -15,7 +15,7 @@ from torch.nn import functional as F
 
 from .models import LocalLM
 from ..ssa import apply_rope, rope_tables
-from ..ssa_parallel import standardize_scores
+from ..ssa_parallel import chunk_scores, entry_table, frozen_features, standardize_scores
 from .. import ssa_parallel
 
 
@@ -98,9 +98,7 @@ class CachedDecoder:
             return
         candidate = ids.new_full((ids.shape[0], 1), k - c.window_chunks)
         full = torch.cat([self.order, candidate], 1)
-        if self.order.shape[1] < c.mem_chunks:
-            self.order = full
-            return
+        scorer = self.model.scorer
         # The decision after chunk k uses its COMPLETE raw embeddings. A partial
         # final chunk's speculative padded decision is never committed.
         def embed(chunks):
@@ -108,8 +106,18 @@ class CachedDecoder:
             return self.reader.tok(ids.gather(1, pos.flatten(1))).view(
                 ids.shape[0], chunks.shape[1], c.chunk_size, c.d_model)
         window = torch.arange(k - c.window_chunks + 1, k + 1, device=ids.device).expand(ids.shape[0], -1)
-        kw = {'slate_pos': full.float() / 1024.0} if self.model.scorer.posf is not None else {}
-        scores = self.model.scorer(embed(self.order), embed(candidate), embed(window), **kw)
+        if scorer.mode != 'rescore':      # the candidate's lifelong score, set as it leaves the window
+            self.table[:, k - c.window_chunks] = (chunk_scores(scorer, embed(candidate))[:, 0]
+                if scorer.mode == 'chunk' else
+                scorer(embed(self.order), embed(candidate), embed(window), cand_seg=True)[:, -1])
+        if self.order.shape[1] < c.mem_chunks:
+            self.order = full
+            return
+        if scorer.mode != 'rescore':
+            scores = self.table.gather(1, full)
+        else:
+            kw = {'slate_pos': full.float() / 1024.0} if scorer.posf is not None else {}
+            scores = scorer(embed(self.order), embed(candidate), embed(window), **kw)
         if c.score_norm:
             scores = standardize_scores(scores)
         drop = scores.argmin(1)
@@ -140,6 +148,10 @@ class CachedDecoder:
                     logits, membership = result[:2]
                     n = min(c.mem_chunks, max(0, (ids.shape[1] - 1) // c.chunk_size - c.window_chunks))
                     self.order = membership.residents[:, -1, :n].clone()
+                    if self.model.scorer.mode != 'rescore':   # residents' entry scores, as the sweep saw them
+                        table = entry_table(self.model.scorer, frozen_features(self.reader, ids, 'tokens'),
+                                            c, membership)
+                        self.table = F.pad(table.float(), (0, c.max_seq_len // c.chunk_size + 1 - table.size(1)))
                     if ids.shape[1] % c.chunk_size == 0:
                         self._admit()
                 else:

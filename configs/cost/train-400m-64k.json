@@ -1,0 +1,13 @@
+{
+ "id": "train-400m-64k",
+ "about": "Training cells of the 400M layout at 64K: Transformer and SSA hard phase.",
+ "entry": "experiments/diagnostics/cost_grid.py",
+ "args": [
+  "--timeout",
+  "1800"
+ ],
+ "cells": [
+  "train-400m-t65536-full",
+  "train-400m-t65536-hard"
+ ]
+}

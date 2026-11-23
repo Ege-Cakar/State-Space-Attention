@@ -1,0 +1,26 @@
+{
+ "id": "data/khop-haystack-fresh-filler",
+ "kind": "data",
+ "producer": "khop_haystack",
+ "spec": {
+  "kind": "filler",
+  "pretrain": "@data:slimpajama-15b",
+  "reserved": "@data:language-test/selection.json",
+  "blocked": "@data:posttrain-v1/data/source_document_hashes.jsonl",
+  "replay_check_documents": 1000,
+  "after": [
+   "@data:khop-haystack-filler/eval",
+   "@data:khop-haystack-filler/train"
+  ],
+  "pools": [
+   [
+    "train",
+    865000000
+   ]
+  ]
+ },
+ "about": "Second training filler: the next fresh documents of the same replay after both khop-haystack-filler pools (re-verified by hash).",
+ "content_digests": {
+  "khop-haystack-fresh-filler/train": "9718aded69855b95f09e2ee69b8d23d2c0bd02b525293022e07178aa46e308e7"
+ }
+}

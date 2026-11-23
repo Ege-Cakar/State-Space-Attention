@@ -33,6 +33,9 @@ def reader_hash_from_checkpoint(checkpoint):
 
 
 def validate_config(cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_config(cfg)
     if 'khop_extra_data' in cfg['protocol']:
         from .khop_extra_data import validate_config as extra
         return extra(cfg)
@@ -62,6 +65,9 @@ def validate_config(cfg):
 
 
 def validate_parent(checkpoint, cfg):
+    from . import learned_eviction_stages as learned
+    if learned.is_learned(cfg):
+        return learned.validate_parent(checkpoint, cfg)
     if 'khop_extra_data' in cfg['protocol']:
         from .khop_extra_data import validate_parent as extra
         return extra(checkpoint,cfg)

@@ -1,0 +1,19 @@
+{
+ "id": "eval/eviction/transformer-2k/full",
+ "kind": "eval",
+ "train": "posttrain/khop/transformer-2k/extra880",
+ "step": "final",
+ "kv_eviction": "full",
+ "indices": [
+  0,
+  5,
+  8,
+  11,
+  14,
+  17,
+  20
+ ],
+ "predictions": [
+  0
+ ]
+}

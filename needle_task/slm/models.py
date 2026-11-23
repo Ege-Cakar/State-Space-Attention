@@ -14,6 +14,7 @@ from torch import nn
 from .config import HOLA_COMMIT
 from ..ssa import SSAConfig
 from ..ssa_semi import build_semi_model
+from ..learned_eviction import ARCHITECTURES as LEARNED_EVICTION, LearnedEvictionLM, validate as validate_eviction
 from ..transformer import TransformerConfig, TransformerLM
 
 
@@ -47,8 +48,13 @@ def validate_model(cfg):
     if not isinstance(cfg,dict) or 'architecture' not in cfg or not isinstance(cfg.get('reader'),dict):
         raise ValueError('Model architecture and reader settings must be explicit')
     arch = cfg['architecture']; r = _reader_config(cfg)
-    if arch == 'transformer':
+    if arch == 'transformer' or arch in LEARNED_EVICTION:
         r = {'attention_window': 0, **r}
+    if arch in LEARNED_EVICTION:          # DCP/DMS baselines: the Transformer reader plus eviction gates
+        exact_fields(cfg, ('architecture', 'reader', 'eviction'), 'model')
+        exact_fields(r, (f.name for f in fields(TransformerConfig)), 'reader')
+        validate_eviction(LEARNED_EVICTION[arch], cfg['eviction'], r)
+        return
     if arch in ('hola', 'gdn_state_matched'):
         ref = official_config(arch)
         exact_fields(cfg, ref, 'model'); exact_fields(r, ref['reader'], 'reader')
@@ -66,7 +72,9 @@ def validate_model(cfg):
     if r['d_model'] % r['n_heads'] or r['d_ff'] <= 0:
         raise ValueError('Invalid reader dimensions')
     if arch == 'ssa':
-        exact_fields(cfg['scorer'], ('dim', 'layers', 'age_gain', 'pos_feats'), 'scorer')
+        # 'mode' (score mode) is optional; absent means the original re-scoring policy.
+        exact_fields(cfg['scorer'], ('dim', 'layers', 'age_gain', 'pos_feats')
+                     + (('mode',) if 'mode' in cfg['scorer'] else ()), 'scorer')
         if r['evict_mode'] != 'learned' or r['evict_delay'] or r['score_ema']:
             raise ValueError('This run family uses the plain learned semi-parallel SSA policy')
         if r['position_mode'] != 'original':
@@ -82,7 +90,11 @@ class LocalLM(nn.Module):
         if self.architecture == 'ssa':
             s = cfg['scorer']
             self.reader, self.scorer = build_semi_model(**_reader_config(cfg), scorer_dim=s['dim'],
-                scorer_layers=s['layers'], scorer_age_gain=s['age_gain'], scorer_pos_feats=s['pos_feats'])
+                scorer_layers=s['layers'], scorer_age_gain=s['age_gain'], scorer_pos_feats=s['pos_feats'],
+                scorer_mode=s.get('mode', 'rescore'))
+        elif self.architecture in LEARNED_EVICTION:
+            self.reader = LearnedEvictionLM(TransformerConfig(**cfg['reader']), LEARNED_EVICTION[self.architecture],
+                                            cfg['eviction'])
         else:
             self.reader = TransformerLM(TransformerConfig(**cfg['reader']))
 
@@ -92,6 +104,8 @@ class LocalLM(nn.Module):
             raise ValueError('Local readers require right padding')
         if self.architecture == 'transformer':
             return self.reader(input_ids, grad_checkpoint=grad_checkpoint)
+        if self.architecture in LEARNED_EVICTION:
+            return self.reader(input_ids, grad_checkpoint=grad_checkpoint, valid=attention_mask)
         from experiments.token_train import token_step
         options = {} if phase is None else phase
         result = token_step(self.reader, self.scorer, input_ids, grad_checkpoint=grad_checkpoint,
@@ -137,13 +151,13 @@ class OfficialLM(nn.Module):
 
 def make_model(cfg):
     validate_model(cfg)
-    return LocalLM(cfg) if cfg['architecture'] in ('ssa', 'transformer') else OfficialLM(cfg)
+    return LocalLM(cfg) if cfg['architecture'] in ('ssa', 'transformer', *LEARNED_EVICTION) else OfficialLM(cfg)
 
 
 def parameter_count(cfg):
     validate_model(cfg)
     r = cfg['reader']; arch = cfg['architecture']
-    if arch in ('ssa', 'transformer'):
+    if arch in ('ssa', 'transformer', *LEARNED_EVICTION):
         with torch.device('meta'):
             model = make_model(cfg)
         return dict(total=sum(p.numel() for p in model.parameters()),

@@ -32,7 +32,8 @@ sys.path.insert(0, str(ROOT))  # the library, when run as experiments/config_400
 CONFIGS = ROOT/'configs'/'400m'
 HEX = re.compile(r'[0-9a-f]{64}')
 WANDB_KEYS = ('wandb', 'wandb_name_json', 'reference_wandb')  # logging labels, never scientific settings
-EMBEDDED = ('parent_config_json', 'reference_config_json')
+EMBEDDED = ('parent_config_json', 'reference_config_json', 'reference_values')
+EMBEDDED += ('start_config_json', 'stage_config_json')  # the haystack stages' starting configs
 
 
 @functools.cache
@@ -103,11 +104,13 @@ def comparable(expect, id, label=None):
     snapshot (FILLED) and removed protocol entries (DROPPED). Everything else must equal the recorded run config.
     """
     if label is None: from needle_task.slm.study_treatment import label
+    scrub = lambda snapshot: snapshot.update({k: '<scrubbed>' for k in SCRUBBED if k in snapshot})
     def walk(v, key=None):
         if isinstance(v, list): return [walk(x) for x in v]
         if not isinstance(v, dict): return v
         v = {k: walk(x, k) for k, x in v.items()}
-        if key == 'recovery': v.update({k: '<scrubbed>' for k in SCRUBBED if k in v})
+        if key == 'recovery': scrub(v)
+        if key == 'reference_values': [scrub(x) for x in v['values'] if isinstance(x, dict)]  # the snapshot an ablation arm removed
         if 'study_treatment' in v and v.get('recipe') == label(v['study_treatment']): v['recipe'] = '<study-label>'
         return v
     value = walk(expect)
@@ -183,6 +186,15 @@ def derive(c, parent, pins, *, data_dir, wandb, reference=None):
                                                                        pins['reader'], pins['parent_corpus'], name)
     elif b == 'frozen_replay':
         cfg = replay._expected(parent, reference(a['reference']), a['stage'], pins['reader'], pins['parent_corpus'], name)
+    elif b == 'learned_eviction':  # the Transformer stage a['reference'] with eviction gates added to its model
+        from needle_task.slm.learned_eviction_stages import make_config
+        return make_config(reference(a['reference']), a['method'], a['eviction'], a['stage'], name)
+    elif b == 'haystack':  # k-hop inside 8K inputs: the reference's recipe from the mixed-task or k-hop checkpoint, or continued
+        from needle_task.slm import khop_haystack as hay
+        corpus = (data(a['data']), pins['corpus'](a['data']))
+        cfg = (hay._continued(parent, *corpus, name, pins['reader']) if a['start'] == 'continue' else
+               hay._expected(reference(a['reference']), *corpus, name, *((parent, pins['reader']) if a['start'] == 'khop' else ())))
+        hay.validate_config(cfg)
     else:
         raise ValueError('Unknown builder '+b)
     for key, value in c.get('overrides', {}).items(): _set(cfg, key, value)
@@ -190,7 +202,10 @@ def derive(c, parent, pins, *, data_dir, wandb, reference=None):
     stage = 'pretrain' if parent['stage'] == 'pretrain' else 'finetune'
     info = dict(model=parent['model'], context=parent['context'], stage=stage,
                 **({'attention_window_policy': PROFILE} if parent['protocol'].get('attention_window_policy') == PROFILE else {}))
-    return run_config({k: v for k, v in cfg.items() if k not in ('model', 'stage')}, info)
+    build = lambda cfg: run_config({k: v for k, v in cfg.items() if k not in ('model', 'stage')}, info)
+    if 'ablation' not in a: return build(cfg)
+    from needle_task.slm.rebuttal_ablation import make_ablation  # that config with one declared change, pinned to it
+    return build(make_ablation(build(cfg), a['ablation'], name))
 
 
 def pretrain_config(c, *, data_dir, wandb):
@@ -247,8 +262,12 @@ def plan(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, 
         check = [step(py+[ROOT/'experiments'/'config_400m.py', 'verify-data', id, '--data-dir', data,
                           *(['--accept-data-mismatch'] if accept_data_mismatch else [])])] if 'content_digests' in c else []
         return _data_steps(c, data, step, py, ruler_root, tokenizer, need)+check
+    if c['kind'] == 'eval' and 'tests' in c:
+        return _decoded_eval_steps(c, data, out, step, py, tokenizer, need)
     if c['kind'] == 'eval':
         return _eval_steps(c, data, out, step, py, tokenizer, need)
+    if c['kind'] == 'diagnostic':
+        return _diagnostic_steps(c, data, out, step, py, tokenizer, need)
     _warn(c, gpus, micro_batch)
     nproc = gpus or c['resources']['nproc_per_node']
     torchrun = py+['-m', 'torch.distributed.run', '--standalone', f'--nproc-per-node={nproc}', '-m']
@@ -264,11 +283,13 @@ def plan(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, 
                  *(['--micro-batch', micro_batch] if micro_batch else []),
                  *(['--wandb-project', wandb_project] if wandb_project else []), *(['--wandb-entity', wandb_entity] if wandb_entity else [])]
         manifest, run = out/id/'plan'/'manifest.json', out/id/'runs'/run_name(id)
-        retain = c['resources'].get('retain_every')
-        return [step(py+[ROOT/'experiments'/'config_400m.py', 'build', id, *flags]),
+        retain, stop = c['resources'].get('retain_every'), c['resources'].get('stop_after')
+        build = step(py+[ROOT/'experiments'/'config_400m.py', 'build', id, *flags])
+        if stop and not _unfinished(id, out): return [build]  # a run that stops early would otherwise train on when resumed
+        return [build,
                 step(torchrun+['needle_task.slm.posttrain', 'run', '--manifest', manifest, '--name', run_name(id),
                                *(['--resume'] if (run/'latest.pt').exists() else []),
-                               *(['--retain-every', retain] if retain else [])],
+                               *(['--retain-every', retain] if retain else []), *(['--stop-after', stop] if stop else [])],
                      # the runner stops this trainer through the file (see execute), never through torchrun
                      SSA_STOP_FILE=str(out/id/'runs'/'operations'/run_name(id)/'stop.json'), PET_SIGNALS_TO_HANDLE=TORCHRUN_SIGNALS)]
     raise ValueError('Unknown config kind')
@@ -280,6 +301,9 @@ def _missing(id, flag):
 
 def _eval_steps(c, data, out, step, py, tokenizer, need):
     todo = [r for r in _eval_results(c, out) if not _written(c, out, *r)]  # rerunning writes only the missing results
+    if 'kv_eviction' in c:  # the stage's planned evaluations under a training-free KV eviction policy (evaluate_evicted)
+        return [step(py+[ROOT/'experiments'/'config_400m.py', 'evaluate-evicted', c['id'], '--index', i, '--output-dir', out,
+                         *(['--null-id', _null_id(need(tokenizer, '--tokenizer'))] if sidecar else [])]) for i, _, sidecar in todo]
     if load(c['train'])['kind'] == 'pretrain':  # direct held-out loss of a pretrained model (not post-trained)
         evaluations = resolve(c['evaluations'], data)
         check = step(py+[ROOT/'experiments'/'config_400m.py', 'check-checkpoint', c['train'], '--output-dir', out])
@@ -287,22 +311,78 @@ def _eval_steps(c, data, out, step, py, tokenizer, need):
             step(py+['-m', 'needle_task.slm.evaluate', 'loss', '--checkpoint', _checkpoint(c['train'], out),
                      '--corpus', evaluations[i]['corpus'], '--batch-rows', evaluations[i]['batch_rows'],
                      '--context', evaluations[i]['context'], '--device', 'cuda', '--output', output]) for i, output, _ in todo]
-    manifest, name, null, steps = out/c['train']/'plan'/'manifest.json', run_name(c['train']), None, []
+    manifest, name, steps = out/c['train']/'plan'/'manifest.json', run_name(c['train']), []
     for i, output, sidecar in todo:
         argv = ['-m', 'needle_task.slm.posttrain', 'evaluate', '--manifest', manifest, '--name', name, '--index', i,
                 '--output', output, '--step', c['step']]
         if sidecar:
-            if null is None:
-                from transformers import AutoTokenizer
-                from needle_task.slm.khop_data import symbol_proof
-                null = symbol_proof(AutoTokenizer.from_pretrained(need(tokenizer, '--tokenizer'), local_files_only=True))['mapping']['~']
-            argv += ['--wrapper', c['sidecars'][str(i)], '--sidecar', sidecar, '--null-id', null]
+            argv += ['--wrapper', c['sidecars'][str(i)], '--sidecar', sidecar, '--null-id', _null_id(need(tokenizer, '--tokenizer'))]
         steps.append(step(py+argv))
+    return steps
+
+
+def _null_id(tokenizer):
+    """The token id of the k-hop null symbol '~' under the tokenizer at this path."""
+    from transformers import AutoTokenizer
+    from needle_task.slm.khop_data import symbol_proof
+    return symbol_proof(AutoTokenizer.from_pretrained(tokenizer, local_files_only=True))['mapping']['~']
+
+
+def _diagnostic_steps(c, data, out, step, py, tokenizer, need):
+    """One script run on finished checkpoints: python <entry> --<flag> <path>... <args> --output O/<id>/.
+
+    checkpoints maps a flag to a training config (its final checkpoint) or a list of them, data maps a flag to one '@data:' reference
+    or a list of them, and tokenizer names the flag that takes --tokenizer. The config is complete when every file of outputs exists.
+    """
+    argv = [ROOT/c['entry']]
+    for flag, ids in c.get('checkpoints', {}).items():  # a list repeats the flag
+        argv += [x for id in (ids if isinstance(ids, list) else [ids]) for x in ('--'+flag, _checkpoint(id, out))]
+    for flag, ref in c.get('data', {}).items():  # a list repeats the flag
+        argv += [x for path in resolve(ref if isinstance(ref, list) else [ref], data) for x in ('--'+flag, path)]
+    for flag, id in c.get('evaluations', {}).items(): argv += ['--'+flag, out/id]  # an evaluation config's result directory
+    if 'tokenizer' in c: argv += ['--'+c['tokenizer'], need(tokenizer, '--tokenizer')]
+    return [step(py+argv+c.get('args', [])+['--output', out/c['id']])]
+
+
+def _decoded_results(c, out):
+    """(test, result, per-hop sidecar) of an evaluation that decodes its own test sets (eval config with 'tests')."""
+    return [(t, out/c['id']/f'{t}.json', out/c['id']/f'{t}-per-hop.json') for t in c['tests']]
+
+
+def _decoded_written(c, out, test, result, sidecar):
+    """Whether a result exists; SystemExit when it records another checkpoint or its sidecar scores another result."""
+    if not result.exists(): return False
+    from needle_task.slm.data import file_hash
+    expected = dict(path=str(_checkpoint(c['train'], out).resolve()), step=load(c['train'])['expect']['max_steps'])
+    found = {k: json.loads(result.read_text())['checkpoint'][k] for k in expected}
+    if found != expected: raise SystemExit(f'{result} records checkpoint {found}, its config names {expected}: move it aside to rerun')
+    if not (sidecar.exists() and json.loads(sidecar.read_text())['official_result_sha256'] == file_hash(result)):
+        raise SystemExit(f'{sidecar} is missing or scores another result than {result}: move both aside to rerun')
+    return True
+
+
+def _decoded_eval_steps(c, data, out, step, py, tokenizer, need):
+    """The final checkpoint of c['train'] on each test set, decoded by needle_task.slm.evaluate with c['options'] inside
+    the per-hop wrapper c['wrapper'] (k-hop inside 8K inputs: each model's own decoder, as recorded)."""
+    todo = [r for r in _decoded_results(c, out) if not _decoded_written(c, out, *r)]
+    if not todo: return []
+    from transformers import AutoTokenizer
+    from needle_task.slm.khop_data import symbol_proof
+    null = symbol_proof(AutoTokenizer.from_pretrained(need(tokenizer, '--tokenizer'), local_files_only=True))['mapping']['~']
+    steps, final = [], load(c['train'])['expect']['max_steps']
+    for test, result, sidecar in todo:
+        path = resolve(c['tests'][test], data)
+        steps.append(step(py+['-m', 'needle_task.slm.'+c['wrapper'], '--sidecar', sidecar, '--null-id', null, '--data', path, '--',
+                              'task', '--checkpoint', _checkpoint(c['train'], out), '--data', path, '--device', 'cuda',
+                              '--output', result, *c['options'], '--expected-step', final]))
     return steps
 
 
 def _eval_results(c, out):
     """(index, result, sidecar or None) of every result eval config c writes."""
+    if 'kv_eviction' in c:
+        return [(i, out/c['id']/f'evaluation-{i:03d}.json', out/c['id']/f'evaluation-{i:03d}-per-hop.json' if str(i) in c.get('sidecars', {})
+                 else None) for i in c['indices']]
     if load(c['train'])['kind'] == 'pretrain':
         return [(i, out/c['id']/f'evaluation-{i:03d}.json', None) for i in range(len(c['evaluations']))]
     from needle_task.slm.posttrain import evaluation_output
@@ -316,6 +396,11 @@ def _written(c, out, index, result, sidecar):
     """Whether a result exists; SystemExit when it records another checkpoint than its plan names."""
     if not result.exists(): return False
     from needle_task.slm.data import file_hash
+    if 'kv_eviction' in c:
+        _evicted_written(c, out, index, result)
+        if sidecar and not (sidecar.exists() and json.loads(sidecar.read_text())['official_result_sha256'] == file_hash(result)):
+            raise SystemExit(f'{sidecar} is missing or scores another result than {result}: move both aside to rerun')
+        return True
     train = load(c['train'])
     if train['kind'] == 'pretrain':
         expected = dict(path=str(_checkpoint(c['train'], out).resolve()), tokens=train['config']['total_tokens'])
@@ -329,6 +414,49 @@ def _written(c, out, index, result, sidecar):
     if sidecar and not (sidecar.exists() and json.loads(sidecar.read_text())['official_result_sha256'] == file_hash(result)):
         raise SystemExit(f'{sidecar} is missing or scores another result than {result}: move both aside to rerun')
     return True
+
+
+def _evicted_argv(c, out, index, manifest=None):
+    """needle_task.slm.evaluate argv of eviction config c at suite cell index: the stage's planned evaluation at
+    c['step'] (posttrain.evaluation_argv), written to O/<id>/ and decoded under c['kv_eviction']; the cells in
+    c['predictions'] also keep per-row predictions."""
+    from needle_task.slm.posttrain import evaluation_argv, evaluation_output
+    manifest = manifest or json.loads((out/c['train']/'plan'/'manifest.json').read_text())
+    entry = next(r for r in manifest['runs'] if r['name'] == run_name(c['train']))
+    argv = evaluation_argv(entry, index, evaluation_output(entry, index, c['step']), c['step'])
+    argv[argv.index('--output')+1] = str(out/c['id']/f'evaluation-{index:03d}.json')
+    return argv+['--kv-eviction', c['kv_eviction'], *(['--include-predictions'] if index in c.get('predictions', []) else [])]
+
+
+def _evicted_written(c, out, index, result):
+    """An eviction result counts when it records the planned checkpoint, step and eviction settings."""
+    from needle_task.slm.kv_evict import eviction_settings
+    argv, found = _evicted_argv(c, out, index), json.loads(result.read_text())
+    expected = dict(path=str(Path(argv[argv.index('--checkpoint')+1]).resolve()), step=int(argv[argv.index('--expected-step')+1]),
+                    kv_eviction=eviction_settings(c['kv_eviction']))
+    policy = found.get('kv_eviction')  # a held-out loss records the policy's name, a task evaluation its settings
+    found = dict(path=found['checkpoint']['path'], step=found['checkpoint']['step'],
+                 kv_eviction=eviction_settings(policy) if isinstance(policy, str) else policy)
+    if found != expected: raise SystemExit(f'{result} records {found}, its plan names {expected}: move it aside to rerun')
+    return True
+
+
+def evaluate_evicted(id, index, output_dir, null_id=None):
+    """Run one cell of eviction config id: verify the stage's plan as posttrain evaluate does, then evaluate.
+
+    A cell named in the config's sidecars runs under that wrapper, which also writes its per-hop scores."""
+    import importlib
+    from needle_task.slm.evaluate import main as evaluate
+    from needle_task.slm.posttrain import verify_plan
+    c, out = load(id), Path(output_dir).resolve()
+    argv = _evicted_argv(c, out, index, verify_plan(out/c['train']/'plan'/'manifest.json', run_name(c['train'])))
+    (out/id).mkdir(parents=True, exist_ok=True)
+    print('$ python -m needle_task.slm.evaluate', ' '.join(argv), flush=True)
+    wrapper = c.get('sidecars', {}).get(str(index))
+    if wrapper is None: return evaluate(argv)
+    sys.argv = [wrapper, '--sidecar', str(out/id/f'evaluation-{index:03d}-per-hop.json'), '--null-id', str(null_id),
+                '--data', argv[argv.index('--data')+1], '--', *argv]
+    importlib.import_module('needle_task.slm.'+wrapper).main()
 
 
 def _data_steps(c, data, step, py, ruler_root, tokenizer, need):
@@ -358,6 +486,10 @@ def _data_steps(c, data, step, py, ruler_root, tokenizer, need):
                               '--ruler', ruler(), '--stories', stories, '--tokenizer-path', tok(), '--output', out/'data'], **nltk)]
                 + [step(module+['generate', '--plan', plan_file, '--cell-index', i], **nltk) for i in range(c['cells'])]
                 + [step(module+['assemble', '--plan', plan_file], **nltk)])
+    if name == 'khop_haystack':  # k-hop inside 8K inputs: its spec names every input
+        spec = data/f'{out.name}.spec.json'
+        return [step(py+[ROOT/'experiments'/'slm'/'khop_haystack_data.py', '--spec', spec, '--tokenizer', tok(), '--output', out],
+                     {str(spec): json.dumps(resolve(c['spec'], data), indent=2)+'\n'})]
     argv = py+['-m', 'needle_task.slm.khop_data', name, '--output', out]
     if name == 'monitors':
         return [step(argv+[x for m in c['monitors'] for x in ('--monitor', m['index'], m['kind'], resolve(m['source'], data))])]
@@ -404,7 +536,7 @@ def build(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None,
     del ck
     if micro_batch is not None:
         _warn(c, None, micro_batch); cfg['micro_batch_size'] = micro_batch
-    run = {k: v for k, v in cfg.items() if k not in ('model', 'stage')}
+    run = {k: v for k, v in cfg.items() if k != 'stage' and (k != 'model' or c['builder'] == 'learned_eviction')}
     spec = dict(parents={'parent': dict(path=str(path), sha256=sha, stage='finetune' if finetune else 'pretrain')},
                 runs=[dict(name=run_name(id), parent='parent', config=run, evaluations=suite(c['evaluations'], data))],
                 output_root=str(out/id/'runs'), nproc_per_node=gpus or c['resources']['nproc_per_node'], device='cuda')
@@ -459,8 +591,9 @@ def _unfinished(id, output_dir):
     if not path.exists(): return 'no checkpoint'
     import torch
     ck = torch.load(path, map_location='cpu', weights_only=False, mmap=True)
-    if ck['step'] != ck['total_steps'] or load(id)['kind'] == 'pretrain' and ck['tokens'] != ck['config']['total_tokens']:
-        return f'checkpoint at step {ck["step"]} of {ck["total_steps"]}'
+    last = load(id).get('resources', {}).get('stop_after', ck['total_steps'])  # a planned early stop ends the run there
+    if ck['step'] != last or load(id)['kind'] == 'pretrain' and ck['tokens'] != ck['config']['total_tokens']:
+        return f'checkpoint at step {ck["step"]} of {last}'
 
 
 def check_checkpoint(id, output_dir):
@@ -486,6 +619,9 @@ def deps(id):
         if 'reference' in c.get('args', {}): out.append((c['args']['reference'], 'plan'))  # reads its built config
     if c['kind'] == 'eval':  # a parent readout reads only the stage's manifest and the parent's checkpoint
         out.append((c['train'], 'plan' if c['step'] == 'parent' else 'done'))
+    if c['kind'] == 'diagnostic':
+        out += [(t, 'done') for ts in c.get('checkpoints', {}).values() for t in (ts if isinstance(ts, list) else [ts])]
+    if c['kind'] == 'diagnostic': out += [(e, 'done') for e in c.get('evaluations', {}).values()]
     return [d for d in dict.fromkeys(out) if d[0] != id]
 
 
@@ -523,9 +659,15 @@ def status(id, need, *, data_dir, output_dir, accept=False):
         note = f'{left} of {len(c["content_digests"])} corpora missing or unreadable' if left else (
             f'{len(differ)} differing corpora accepted' if differ else '')
         return not left, note
+    if c['kind'] == 'eval' and 'tests' in c:
+        results = _decoded_results(c, out); left = sum(not _decoded_written(c, out, *r) for r in results)
+        return not left, f'{left} of {len(results)} results to write' if left else ''
     if c['kind'] == 'eval':
         results = _eval_results(c, out); left = sum(not _written(c, out, *r) for r in results)
         return not left, f'{left} of {len(results)} results to write' if left else ''
+    if c['kind'] == 'diagnostic':
+        left = [name for name in c['outputs'] if not (out/id/name).exists()]
+        return not left, f'{len(left)} of {len(c["outputs"])} outputs to write' if left else ''
     problem = _unfinished(id, out)
     return not problem, problem or ''
 
@@ -611,6 +753,8 @@ def main(argv=None):
     q.add_argument('--accept-data-mismatch', action='store_true')
     q = sub.add_parser('check-file'); q.add_argument('path'); q.add_argument('sha256'); q.add_argument('bytes')
     q = sub.add_parser('check-checkpoint'); q.add_argument('id'); q.add_argument('--output-dir', required=True)
+    q = sub.add_parser('evaluate-evicted'); q.add_argument('id'); q.add_argument('--index', type=int, required=True)
+    q.add_argument('--output-dir', required=True); q.add_argument('--null-id', type=int)
     a = p.parse_args(argv)
     if a.command == 'list':
         for id in ids(): print(id)
@@ -625,6 +769,8 @@ def main(argv=None):
         check_file(a.path, a.sha256, a.bytes)
     elif a.command == 'check-checkpoint':
         check_checkpoint(a.id, a.output_dir)
+    elif a.command == 'evaluate-evicted':
+        evaluate_evicted(a.id, a.index, a.output_dir, a.null_id)
     else:
         options = {k: v for k, v in vars(a).items() if k not in ('command', 'id', 'dry_run')}
         if a.command == 'run': execute([(None, plan(a.id, **options))], a.dry_run)

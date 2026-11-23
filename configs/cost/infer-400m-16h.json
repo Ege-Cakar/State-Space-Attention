@@ -1,0 +1,23 @@
+{
+ "id": "infer-400m-16h",
+ "about": "Inference cells of the 367M shape (16 heads of dimension 64), 2K-64K: fast Transformer decoder and SSA block-32 decoder.",
+ "entry": "experiments/diagnostics/cost_grid.py",
+ "args": [
+  "--timeout",
+  "1800"
+ ],
+ "cells": [
+  "infer-fast-400m-16h-t2048-transformer",
+  "infer-fast-400m-16h-t2048-ssa-block32",
+  "infer-fast-400m-16h-t4096-transformer",
+  "infer-fast-400m-16h-t4096-ssa-block32",
+  "infer-fast-400m-16h-t8192-transformer",
+  "infer-fast-400m-16h-t8192-ssa-block32",
+  "infer-fast-400m-16h-t16384-transformer",
+  "infer-fast-400m-16h-t16384-ssa-block32",
+  "infer-fast-400m-16h-t32768-transformer",
+  "infer-fast-400m-16h-t32768-ssa-block32",
+  "infer-fast-400m-16h-t65536-transformer",
+  "infer-fast-400m-16h-t65536-ssa-block32"
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "id": "diagnostics/sample-text/all-models",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/sample_text.py",
+ "checkpoints": {
+  "pretrain-transformer-576": "pretrain/transformer-576",
+  "pretrain-transformer-2k": "pretrain/transformer-2k",
+  "pretrain-transformer-8k": "pretrain/transformer-8k",
+  "pretrain-gdn": "pretrain/gdn",
+  "pretrain-hola": "pretrain/hola",
+  "pretrain-ssa": "pretrain/ssa",
+  "pretrain-ssa-recovery-on": "pretrain/ssa-recovery-on",
+  "pretrain-ssa-scorer4x896": "pretrain/ssa-scorer4x896",
+  "posttrain-refine-ssa": "posttrain/refine/ssa",
+  "posttrain-refine-ssa-scorer4x896": "posttrain/refine/ssa-scorer4x896",
+  "posttrain-khop-ssa-frozen-extra880": "posttrain/khop/ssa-frozen/extra880",
+  "posttrain-khop-ssa-trainable-extra880": "posttrain/khop/ssa-trainable/extra880",
+  "posttrain-khop-transformer-576-extra880": "posttrain/khop/transformer-576/extra880",
+  "posttrain-khop-transformer-2k-w576-extra880": "posttrain/khop/transformer-2k-w576/extra880",
+  "posttrain-khop-transformer-2k-w2048-extra880": "posttrain/khop/transformer-2k-w2048/extra880",
+  "posttrain-khop-transformer-2k-extra880": "posttrain/khop/transformer-2k/extra880",
+  "posttrain-khop-transformer-8k-extra880": "posttrain/khop/transformer-8k/extra880",
+  "posttrain-khop-gdn-extra880": "posttrain/khop/gdn/extra880",
+  "posttrain-khop-hola-extra880": "posttrain/khop/hola/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--documents",
+  "16",
+  "--prompt-tokens",
+  "128",
+  "--new-tokens",
+  "128",
+  "--top-p",
+  "0.9",
+  "--temperature",
+  "1.0",
+  "--seed",
+  "0"
+ ],
+ "outputs": [
+  "samples.md"
+ ]
+}

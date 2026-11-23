@@ -5,7 +5,8 @@ plus a fixed-capacity memory of past chunks, and a learned scorer decides which 
 
 This repository holds the model code, the trainers and evaluators, and a config for every run behind the
 paper's tables: the 3M- and 20M-parameter synthetic-task suites, the MKVT studies, the 400M-parameter
-language models (pretraining, post-training and evaluation) and the speed benchmark.
+language models (pretraining, post-training, evaluation, ablations, cache-eviction baselines and diagnostics)
+and the training and inference cost measurements.
 
 ## Install
 
@@ -31,10 +32,10 @@ paper's tables ([results/README.md](results/README.md)).
 
 | Path | Contents |
 |---|---|
-| `needle_task/` | Models (SSA, Transformer, GDN and HOLA adapters), synthetic tasks and the small-scale trainer; `slm/` is the 400M pipeline: data preparation, pretraining, post-training and evaluation |
-| `experiments/` | `run_config.py` (runs any config) and its Slurm wrapper, the config backends `config_small.py` and `config_400m.py`, the token trainer, the 3M baseline trainer and evaluators (`slm/`), the speed benchmark (`diagnostics/`) and the WikiText preparation script (`data_prep/`) |
+| `needle_task/` | Models (SSA, Transformer, GDN and HOLA adapters, the DMS Transformer), synthetic tasks and the small-scale trainer; `slm/` is the 400M pipeline: data preparation, pretraining, post-training, evaluation, the cache-eviction decoders and the fast inference decoder |
+| `experiments/` | `run_config.py` (runs any config) and its Slurm wrapper, the config backends `config_small.py` and `config_400m.py`, the token trainer, the 3M baseline trainer and evaluators (`slm/`), the cost measurements and the diagnostics run on trained 400M checkpoints (`diagnostics/`) and the WikiText preparation script (`data_prep/`) |
 | `experiments/parallel_train.py`, `needle_task/ssa_parallel.py` | The retired parallel (Jacobi mask iteration) version of SSA described in the paper |
-| `configs/` | One config per run: `small/` (3M, 20M, MKVT), `400m/` (data, pretraining, post-training, evaluations), `speedbench.jsonl` |
+| `configs/` | One config per run: `small/` (3M, 20M, MKVT), `400m/` (data, pretraining, post-training, evaluations, diagnostics), `cost/` (training and inference cost) |
 | `results/` | Every per-run value behind the paper's tables |
 | `tests/` | Test suite |
 | `third_party/lalte/` | The laLTE baseline (MIT), with the short-sequence training patch the paper describes |

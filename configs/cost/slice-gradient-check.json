@@ -1,0 +1,6 @@
+{
+ "id": "slice-gradient-check",
+ "about": "Re-scoring in slices gives the gradients of one pass: a tiny SSA on CPU, float64 and float32.",
+ "entry": "experiments/diagnostics/slice_gradient_check.py",
+ "args": []
+}

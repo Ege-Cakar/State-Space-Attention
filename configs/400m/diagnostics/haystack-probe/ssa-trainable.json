@@ -1,0 +1,12 @@
+{
+ "id": "diagnostics/haystack-probe/ssa-trainable",
+ "kind": "diagnostic",
+ "about": "Retention probe: which chunks SSA (trainable scorer, 1,760 updates from its mixed-task checkpoint) keeps at the 17 answer steps, first 192 rows of each test set.",
+ "entry": "experiments/diagnostics/khop_haystack_probe.py",
+ "checkpoints": {"checkpoint": "posttrain/haystack/ssa-trainable/from-mixed"},
+ "data": {"test-start": "@data:khop-haystack/data/test-start", "test-uniform": "@data:khop-haystack/data/test-uniform"},
+ "evaluations": {"evaluation": "eval/haystack/ssa-trainable/from-mixed"},
+ "tokenizer": "tokenizer",
+ "args": ["--rows", "192"],
+ "outputs": ["summary.json", "rows.json"]
+}

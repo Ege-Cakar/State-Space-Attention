@@ -47,7 +47,7 @@ from needle_task.resume import (EXIT_PREEMPTED, finish_preempted, install_stop_h
 from needle_task.ssa_parallel import (LocalScorer, TokenScorer, batched_scorer, cat_memberships,
                                       checkpointed_batched_scorer, decide_frozen, decide_oracle,
                                       decide_random, decide_recency, decide_recency_keep0,
-                                      forward_annealed, forward_parallel,
+                                      entry_slate_scores, forward_annealed, forward_parallel,
                                       frozen_features, frozen_ste_w, reader_eval, replay, standardize_scores,
                                       ste_weights, sweep_decisions, sweep_decisions_graphed)
 from needle_task.retrieval import (SET_ARCHES, RetrievalHeads, anchor_window, calibrate_platt,
@@ -1009,10 +1009,11 @@ def token_step(model, scorer, ids, grad_checkpoint=False, graph_cache=None, want
         if return_behavior:
             sel += (None if scorer_target is None else z,)
         return sel + (feats, h) if want_h else sel
-    if grad_checkpoint:            # scorer runs B*E instances: recompute in bounded E-slices
-        scores = checkpointed_batched_scorer(scorer, feats_s, mem, cfg)
-    else:
-        scores = batched_scorer(scorer, feats_s, mem, cfg)   # grad -> scorer (+ tok embeddings unless severed)
+    # grad -> scorer (+ tok embeddings unless severed); checkpointing recomputes the B*E scorer
+    # instances in bounded E-slices. Score modes 'entry'/'chunk' read lifelong entry scores.
+    batched = checkpointed_batched_scorer if grad_checkpoint else batched_scorer
+    scores = (batched(scorer, feats_s, mem, cfg) if getattr(scorer, "mode", "rescore") == "rescore"
+              else entry_slate_scores(scorer, feats_s, mem, cfg, batched))
     if cfg.score_norm:                                       # standardize at PRODUCTION: one s~ for d, the
         scores = standardize_scores(scores)                  # STE weights, the credit and the telemetry
     t0 = _tock(timers, "score", t0)

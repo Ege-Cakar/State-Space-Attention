@@ -9,7 +9,7 @@ import pytest
 from experiments import run_config as R
 
 ROOT = Path(__file__).resolve().parents[1]
-SIZES = ['L3M', '25M', '85M', '314M', '1B']  # Table 20
+COST = sorted(p.stem for p in (ROOT/'configs/cost').glob('*.json'))
 
 
 def cli(*argv):
@@ -18,10 +18,10 @@ def cli(*argv):
 
 def test_ids_are_the_prefixed_backend_ids_and_the_cli_lists_them():
     ids = R.ids()
-    assert len(ids) == len(set(ids)) and {i.split('/', 1)[0] for i in ids} == {'small', '400m', 'speedbench'}
+    assert len(ids) == len(set(ids)) and {i.split('/', 1)[0] for i in ids} == {'small', '400m', 'cost'}
     assert [i for i in ids if i.startswith('small/')] == ['small/'+i for i in R.config_small.ids()]
     assert [i for i in ids if i.startswith('400m/')] == ['400m/'+i for i in R.config_400m.ids()]
-    assert [i for i in ids if i.startswith('speedbench/')] == ['speedbench/'+s for s in SIZES]
+    assert [i for i in ids if i.startswith('cost/')] == ['cost/'+i for i in COST] and len(COST) == 10
     out = cli('list')
     assert out.returncode == 0 and out.stdout.split() == ids
 
@@ -65,7 +65,7 @@ def test_run_chain_takes_a_400m_id_or_all(monkeypatch):
         with pytest.raises(SystemExit, match='Unknown 400m config id'): R.main(['run-chain', bad])
 
 
-@pytest.mark.parametrize('id', ['small/no-such-run', '400m/no/such', 'speedbench/2B', 'other/x', 'suite_3m/x',
+@pytest.mark.parametrize('id', ['small/no-such-run', '400m/no/such', 'cost/no-such', 'other/x', 'suite_3m/x',
                                 'small', ''])
 def test_unknown_ids_are_refused(id):
     with pytest.raises(SystemExit, match='Unknown config id'):
@@ -79,16 +79,18 @@ def test_malformed_commands_print_the_usage(argv):
     assert stop.value.code == R.__doc__
 
 
-def test_speedbench_dry_run_prints_the_command_and_runs_nothing(tmp_path, monkeypatch, capsys):
+def test_cost_dry_runs_print_the_command_and_run_nothing(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(R.subprocess, 'run', lambda *a, **k: pytest.fail('a dry run executed its step'))
-    for size in SIZES:
-        R.main(['run', f'speedbench/{size}', '--output-dir', str(tmp_path), '--dry-run'])
-        assert capsys.readouterr().out == ' '.join(['$', sys.executable, str(ROOT/'experiments/diagnostics/speedbench.py'),
-            '--size', size, '--device', 'cuda', '--out', str(tmp_path.resolve()/'speedbench')])+'\n'
+    for id in COST:
+        cfg = json.loads((ROOT/f'configs/cost/{id}.json').read_text())
+        R.main(['run', f'cost/{id}', '--output-dir', str(tmp_path), '--dry-run'])
+        cells = ['--cells', ','.join(cfg['cells'])] if 'cells' in cfg else []
+        assert capsys.readouterr().out == ' '.join(['$', *cfg.get('python', [sys.executable]), str(ROOT/cfg['entry']),
+            *cfg['args'], *cells, '--output', str(tmp_path.resolve()/'cost'/id)])+'\n'
     assert not any(tmp_path.iterdir())
-    R.main(['show', 'speedbench/1B'])
-    assert json.loads(capsys.readouterr().out) == dict(id='1B', entry='experiments/diagnostics/speedbench.py',
-                                                       args=['--size', '1B', '--device', 'cuda'])
+    R.main(['show', 'cost/train-400m-64k'])
+    assert json.loads(capsys.readouterr().out)['cells'] == ['train-400m-t65536-full', 'train-400m-t65536-hard']
+    with pytest.raises(SystemExit, match='need --output-dir'): R.main(['run', 'cost/train-grid', '--dry-run'])
 
 
 def test_cli_dry_runs_reach_each_backend(tmp_path):
@@ -100,6 +102,7 @@ def test_cli_dry_runs_reach_each_backend(tmp_path):
     large = cli('run', '400m/data/tinystories', '--data-dir', str(D), '--output-dir', str(O), '--dry-run')
     assert large.returncode == 0, large.stderr
     assert large.stdout.startswith('$ '+sys.executable+' '+str(ROOT/'experiments/config_400m.py')+' check-file ')
-    bench = cli('run', 'speedbench/L3M', '--output-dir', str(O), '--dry-run')
-    assert bench.returncode == 0 and bench.stdout.startswith('$ ') and '--size L3M' in bench.stdout
+    cost = cli('run', 'cost/train-400m-64k', '--output-dir', str(O), '--dry-run')
+    assert cost.returncode == 0 and cost.stdout == ' '.join(['$', sys.executable, str(ROOT/'experiments/diagnostics/cost_grid.py'),
+        '--timeout', '1800', '--cells', 'train-400m-t65536-full,train-400m-t65536-hard', '--output', str(O.resolve()/'cost/train-400m-64k')])+'\n'
     assert not O.exists() and not D.exists()  # dry runs write nothing

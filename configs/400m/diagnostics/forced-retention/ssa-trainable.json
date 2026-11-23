@@ -1,0 +1,22 @@
+{
+ "id": "diagnostics/forced-retention/ssa-trainable",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/forced_retention.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/khop/ssa-trainable/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--contexts",
+  "2048",
+  "8192",
+  "--rules",
+  "swa",
+  "sink1_swa"
+ ],
+ "outputs": [
+  "summary.json"
+ ]
+}

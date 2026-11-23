@@ -1,0 +1,29 @@
+{
+ "id": "diagnostics/window-size/reservoir-memory/context-2k",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/fixed_window.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/khop/ssa-trainable/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--context",
+  "2048",
+  "--budget",
+  "36",
+  "--rule",
+  "reservoir",
+  "--windows",
+  "13",
+  "1",
+  "--cap",
+  "2032",
+  "--seed",
+  "0"
+ ],
+ "outputs": [
+  "summary.json"
+ ]
+}

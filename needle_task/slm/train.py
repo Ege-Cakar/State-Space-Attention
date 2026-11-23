@@ -28,12 +28,14 @@ from .staged_refinement import (is_refinement, validate_config as validate_refin
     validate_parent as validate_refinement_parent, configure_trainable, optimizer_groups,
     checkpoint_state, freeze_boundary, before_update, after_update)
 from . import scorer_refinement  # Sep 25 frozen-reader runs; dispatched on their own initialization marker
+from . import rebuttal_ablation  # component ablations; dispatched on their own protocol marker
 from .context_loss import validate_context_loss, context_task_flags, mixed_cross_entropy
 from .matched_continuation import is_matched, schedule_fraction
 from .baseline_lr_ablation import validate_optimizer_scales as validate_baseline_scales
 from .reader_lr_ablation import optimizer_scales
 from .fresh_continuation import validate_corpus as validate_fresh_corpus,validate_optimizer_scales
 from .continuation import is_continuation, validate_parent as validate_continuation_parent
+from . import learned_eviction_stages as learned
 from .data import TokenCorpus, ExampleCorpus, atomic_json, file_hash
 from .models import exact_fields, make_model, parameter_count, validate_model
 from .tracking import Tracking
@@ -73,6 +75,8 @@ def validate_run(cfg):
         raise ValueError('Unknown task family')
     if not isinstance(cfg['protocol'], dict) or not cfg['protocol']:
         raise ValueError('An explicit data/load protocol is required')
+    if rebuttal_ablation.KEY in cfg['protocol']:      # one pinned change to the reference pilot
+        rebuttal_ablation.reference_config(cfg)
     if cfg['family'] == 'multitask':
         if cfg['stage'] != 'finetune':
             raise ValueError('Multitask runs require fine-tuning')
@@ -102,6 +106,8 @@ def validate_run(cfg):
     budget_unit = cfg['protocol'].get('budget_unit', 'input_tokens')
     if budget_unit not in ('input_tokens', 'content_tokens') or (budget_unit == 'content_tokens' and cfg['stage'] != 'pretrain'):
         raise ValueError('Content-token budgets apply only to pretraining')
+    if learned.is_learned(cfg):     # DCP/DMS chain: each stage is pinned to the Transformer stage it copies
+        learned.validate_config(cfg)
     if is_refinement(cfg):
         validate_refinement(cfg)
     elif scorer_refinement.is_refinement(cfg):
@@ -113,7 +119,8 @@ def validate_run(cfg):
             cfg['protocol'].get('recipe') == 'mkvt-only-s100-20260925-v1'
             and cfg['stage'] == 'finetune' and cfg['family'] == 'mkvt'
             and cfg['model']['architecture'] == 'ssa'
-            and cfg['soft_fraction'] == .1):
+            and cfg['soft_fraction'] == .1) and not (
+            rebuttal_ablation.arm(cfg) == 'hard_only' and cfg['soft_fraction'] == 0):
         raise ValueError('These runs require the common 40/60 update partition')
     if cfg['seed'] is None or not isinstance(cfg['seed'], int):
         raise ValueError('An explicit integer seed is required')
@@ -293,6 +300,7 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
     schedule = validate_run(cfg)
     from .diagnostic_options import options, trim_padding
     trim_diagnostic, optimizer_policy = options(cfg)
+    trim_diagnostic = trim_diagnostic or learned.trims_padding(cfg)   # DCP/DMS: a declared change of that chain
     rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
     device = torch.device(device)
     if cfg['precision']=='bfloat16' and (device.type!='cuda' or not torch.cuda.is_bf16_supported()):
@@ -364,6 +372,8 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
             parent_weights = torch.load(source, map_location='cpu', weights_only=False)
         parent = dict(path=str(Path(init_checkpoint).resolve()), sha256=digest,
                       tokens=parent_weights['tokens'], step=parent_weights['step'])
+        if learned.is_learned(cfg) and not is_refinement(cfg):
+            learned.validate_parent(parent_weights, cfg)       # the pilot; later stages dispatch through refinement
         if is_refinement(cfg) or scorer_refinement.is_refinement(cfg):
             (validate_refinement_parent if is_refinement(cfg) else scorer_refinement.validate_parent)(parent_weights, cfg)
             parent.update(stage='finetune', identity=parent_weights['identity'],
@@ -401,6 +411,7 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
     intent = json.loads((output/'intent.json').read_text())
     random.seed(cfg['seed']); np.random.seed(cfg['seed']); torch.manual_seed(cfg['seed'])
     model = make_model(cfg['model']).to(device)
+    offset = learned.update_offset(cfg)    # DCP/DMS: cumulative post-training updates before this stage
     initial_optimizer, initial_hard_steps = None, 0
     if init_checkpoint:
         a, b = json.loads(json.dumps(parent_weights['config']['model'])), json.loads(json.dumps(cfg['model']))
@@ -421,11 +432,21 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
             from .slot_bias_ablation import reference_config
             reference_config(cfg)
             b['reader']['seg_bias']=True
+        if rebuttal_ablation.arm(cfg) in ('entry_scores', 'chunk_scores'):
+            b['scorer'].pop('mode')                   # the parent's weights; only the score mode differs
         expected_stage = ('finetune' if is_continuation(cfg) or is_refinement(cfg) or scorer_refinement.is_refinement(cfg)
                           else 'pretrain')
+        gates = learned.is_learned(cfg) and a['architecture'] == 'transformer'   # pilot: new DCP/DMS gates
+        if gates:
+            a = dict(b, reader=a['reader'])
         if a != b or parent_weights['config']['stage'] != expected_stage:
             raise ValueError('Fine-tuning must load the same pretrained architecture and learned parameters')
-        model.load_state_dict(parent_weights['model'], strict=True)
+        if gates:
+            missing, unexpected = model.load_state_dict(parent_weights['model'], strict=False)
+            if unexpected or not missing or any('.eviction.' not in name for name in missing):
+                raise ValueError('Only the new eviction gates may be absent from the pretrained Transformer')
+        else:
+            model.load_state_dict(parent_weights['model'], strict=True)
         if is_continuation(cfg) or is_matched(cfg):
             if optimizer_policy == 'preserve':  # 'reset' only in the k-hop learning diagnostic
                 initial_optimizer = parent_weights['optimizer']
@@ -563,6 +584,9 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
             if not target_count:
                 raise ValueError('Update has no causal targets; choose a budget/context partition with supervision')
             optimizer.zero_grad(set_to_none=True)
+            if offset is not None:
+                model.reader.set_update(offset + step)
+                eviction_sums = torch.zeros(2, device=device, dtype=torch.float64)   # loss terms, kept/evicted fraction
             main_sum = torch.zeros((), device=device, dtype=torch.float64)
             objective_sum = torch.zeros_like(main_sum)
             language_sum = torch.zeros_like(main_sum); language_targets = language_examples = 0
@@ -595,6 +619,12 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
                     objective_sum += loss.detach().double()
                     if context_policy:
                         loss = loss + context_policy['weight'] * text_loss
+                    if offset is not None:      # per-row DCP gamma*mean(I) or DMS max(target - evicted, 0), example mean
+                        from ..learned_eviction import penalty as eviction_penalty
+                        terms, eviction_logged = eviction_penalty(model.reader, offset + step)
+                        loss = loss + terms.sum() / rows
+                        eviction_sums += torch.stack([terms.detach().sum(),
+                                                      model.reader.eviction_stats['fraction'].detach().sum()]).double()
                     if distill and scores.numel():
                         logw = anneal_logw(scores.detach().permute(1, 0, 2), mem, model.reader.cfg,
                                            mem.residents.size(1), *phase['anneal'])
@@ -667,6 +697,11 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
                                 phase='hard' if is_hard else 'soft', lr=lr, grad_norm=float(norm),
                                 recovered=stats[1], buffered_rows=stats[2]))
             history[-1].update(refinement_stats)
+            if offset is not None:
+                totals = all_sum(eviction_sums).tolist()
+                history[-1].update({'eviction_update': offset + step - 1, 'eviction_loss': totals[0] / rows,
+                                    'eviction_fraction': totals[1] / rows,
+                                    **{'eviction_' + k: v for k, v in eviction_logged.items() if k in ('alpha', 'target_evicted')}})
             history[-1]['distillation_microbatches'] = int(stats[9])
             if quota:
                 history[-1]['family_recovery_allocation'] = quota_allocation

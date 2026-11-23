@@ -17,7 +17,7 @@ TRAIN = [i for i in C.ids() if C.load(i)['kind'] in ('pretrain', 'posttrain')]
 
 def test_inventory():
     kinds = [C.load(i)['kind'] for i in C.ids()]
-    assert {k: kinds.count(k) for k in set(kinds)} == dict(data=11, pretrain=8, posttrain=46, eval=39)
+    assert {k: kinds.count(k) for k in set(kinds)} == dict(data=15, pretrain=8, posttrain=79, eval=75, diagnostic=28)
 
 
 @pytest.mark.parametrize('id', TRAIN)
@@ -61,7 +61,7 @@ def test_graph_and_evaluations_are_consistent():
         if c['kind'] == 'posttrain':
             assert configs[c['parent']]['kind'] in ('pretrain', 'posttrain')
             assert all(s % c['resources']['retain_every'] == 0 for s in c['readouts'])
-            assert c['readouts'][-1] == c['expect']['max_steps']
+            assert c['readouts'][-1] == c['resources'].get('stop_after', c['expect']['max_steps'])
         if c['kind'] == 'eval' and 'indices' in c:
             t = configs[c['train']]; suite = json.loads((C.CONFIGS/'suites'/f'{t["evaluations"]}.json').read_text())
             assert c['indices'] and max(c['indices']) < len(suite)
@@ -238,7 +238,7 @@ def test_removed_pointer_fields_and_recorded_digests():
         digests = C.load(id).get('content_digests', {})
         assert bool(digests) == (id != 'data/tinystories')
         assert all(k.split('/')[0] == id.split('/')[1] and re.fullmatch('[0-9a-f]{64}', v) for k, v in digests.items())
-    assert sum(len(C.load(i).get('content_digests', {})) for i in C.ids() if i.startswith('data/')) == 189
+    assert sum(len(C.load(i).get('content_digests', {})) for i in C.ids() if i.startswith('data/')) == 196
 
 
 def test_data_steps_end_with_verification(tmp_path):
@@ -300,7 +300,7 @@ def test_chain_of_a_frozen_extra880_evaluation():
                *[f'posttrain/khop/ssa-frozen/{s}' for s in ('original', 'fresh', 'extra880')]]
     assert {i for i in need if not i.startswith('data/')} == {*trained, 'posttrain/khop/ssa-trainable/fresh', target}
     assert need['posttrain/khop/ssa-trainable/fresh'] == 'plan' and {need[i] for i in trained} == {'done'}
-    assert {i for i in need if i.startswith('data/')} == {i for i in C.ids() if i.startswith('data/')}-{'data/khop-monitor'}
+    assert {i for i in need if i.startswith('data/')} == {i for i in C.ids() if i.startswith('data/') and 'haystack' not in i}-{'data/khop-monitor'}
 
 
 def test_chain_of_a_pilot_and_of_all():

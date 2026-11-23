@@ -2,7 +2,7 @@
 
 Every run behind the paper's tables is a config in `configs/`, and `experiments/run_config.py` runs any
 of them by id. A config's id is its path under `configs/`: `small/<suite>/<run name>` for the 3M, 20M and
-MKVT runs, `400m/<id>` for the 400M language models, and `speedbench/<size>` for Table 20.
+MKVT runs, `400m/<id>` for the 400M language models, and `cost/<id>` for the training and inference cost tables.
 `results/paper_results.csv` names the config behind every value in the tables
 ([results/README.md](results/README.md)).
 
@@ -99,6 +99,110 @@ warning, because reduction order and per-rank random streams change.
 Evaluations decode with `full_prefix_recompute` (teacher forcing for MQAR), as the paper's evaluations did.
 The standalone `python -m needle_task.slm.evaluate task` command defaults to `auto`, which uses
 `cached_verified` for SSA models and checks every cached token against a full forward.
+
+## Ablations, baselines and diagnostics on the 400M models
+
+These configs are part of the 400M chain: `run-chain` first runs whatever they depend on.
+
+```bash
+python experiments/run_config.py run-chain 400m/eval/ablation/no-recovery/1560 --data-dir data --output-dir out \
+    --ruler-root RULER --tokenizer MISTRAL
+python experiments/run_config.py run-chain 400m/eval/eviction/transformer-2k/h2o --data-dir data --output-dir out \
+    --ruler-root RULER --tokenizer MISTRAL
+python experiments/run_config.py run 400m/diagnostics/distance-cap/ssa-trainable --data-dir data --output-dir out
+```
+
+- **Component ablations (Table 21).** `posttrain/ablation/<arm>` is `posttrain/pilot/ssa-equal-recovery` with one
+  declared change (`needle_task/slm/rebuttal_ablation.py`): `no-recovery`, `entry-scores` (the contextual scorer,
+  each chunk keeps the score of its entry), `chunk-scores` (each chunk scored alone, once), `hard-only` (no soft
+  phase) and `no-ste`. The unchanged recipe is `posttrain/pilot/ssa-equal-recovery` itself.
+  `eval/ablation/<arm>/1560` scores an arm on the 58 cells of the pilot suite. The paper's two runs per arm are two
+  runs of the same config and seed, which differ through GPU nondeterminism: give each its own `--output-dir`.
+- **Training-free cache eviction (Table 22).** `eval/eviction/{transformer-2k,transformer-8k}/<policy>` evaluates
+  the 8K cells of the k-hop stage's suite (k-hop, MKVT 8K, MQAR, RULER 8K) on that Transformer's final checkpoint
+  under one policy: `full` (no eviction, the decoder check), `streaming-llm`, `h2o`, `tova`, `snapkv`, and
+  `h2o-paper` and `tova-paper` (each paper's own rule and cache size). Each cell issues the stage's planned
+  `needle_task.slm.evaluate task` command with `--kv-eviction` and writes `out/400m/<id>/evaluation-NNN.json`.
+  SnapKV and paper-setting H2O skip MQAR. The table's columns are means over the cells: MKVT and MQAR as
+  percentages, RULER as reported.
+- **Dynamic Memory Sparsification and Dynamic Context Pruning (Table 23).**
+  `posttrain/{dms,dcp}/{pilot,refine,khop-original,khop-fresh,khop-extra880}` is the post-training chain of
+  `transformer-2k` with DMS or DCP gates added to the model (`needle_task/learned_eviction.py`; the settings are each
+  config's `args.eviction`). A stage copies the config of the same `transformer-2k` stage, so `run-chain` builds that
+  stage's plan first, which needs the Transformer chain trained up to the stage before it.
+  `eval/{dms,dcp}/khop-extra880/880` evaluates the endpoint with the capped streaming decoder
+  (`needle_task/slm/kv_learned_eviction.py`) on the cells of the Transformer's endpoint evaluation and writes per-hop
+  k-hop token accuracy beside cell 0. `diagnostics/distinct-positions/{dms,dcp}` counts the positions the model keeps
+  per head, per layer and over all layers and heads. DCP's gamma comes from `posttrain/dcp-calibration/gamma-{0.3,1,3}`
+  (the DCP pilot with alpha reaching 8 within 390 updates, stopped after 390 of its 1,560 updates) and
+  `diagnostics/dcp-calibration/decision`, which applies the rule in `experiments/diagnostics/dcp_calibration.py` and
+  writes the choice to `result.json` (the paper's runs chose gamma = 1, the value the DCP stages use).
+- **k-hop induction inside 8K inputs (Table 24).** `data/khop-haystack-filler` replays the pretraining stream past
+  its cursor and the reserved language-test corpus (it streams SlimPajama from Hugging Face), and
+  `data/khop-haystack` builds the training set and the two paired test sets (block at the start, block at a random
+  position); `data/khop-haystack-fresh-filler` and `data/khop-haystack-fresh` build the second training set.
+  `posttrain/haystack/<model>/<arm>` trains `ssa-trainable`, `transformer-576`, `transformer-8k`, `gdn` or `hola`
+  for 1,760 updates: `from-mixed` starts at `posttrain/refine/<model>`, `from-khop` at
+  `posttrain/khop/<model>/extra880`, and `from-mixed-continued` continues `from-mixed` to 3,520 updates.
+  `eval/haystack/<model>/<arm>` decodes both test sets and writes
+  `out/400m/<id>/test-{start,uniform}.json` and `-per-hop.json`; the table reports
+  `generated_nonnull_token_accuracy` and, per hop count, `correct_nonnull_tokens / nonnull_tokens`.
+  `diagnostics/haystack-probe/ssa-trainable` writes `summary.json` with what SSA's memory keeps of the block
+  (`test-uniform.first_step_coverage` is the share of its chunks held at the first answer step). GDN and HOLA need
+  `--hola-root`.
+- **Distance cap (Table 26).** `diagnostics/distance-cap/{ssa-trainable,transformer-2k}` writes `summary.json`:
+  held-out perplexity at 2,048 and 8,192 tokens read three ways, `native` (the evaluator's forward), `unbound`
+  (the path control) and `capped` (query-key distances capped at 2,032).
+- **Local window size (Table 27).** Every `diagnostics/window-size/...` config reads the final checkpoint of
+  `posttrain/khop/ssa-trainable/extra880` on `data/language-test` and writes `summary.json`: perplexity with keys at
+  their original positions (`uncapped`) and with query-key distances capped at 2,047 tokens (`capped`, as in
+  Table 26).
+  - `diagnostics/window-size/learned-memory` turns k = 0 to 34 of SSA's 34 memory slots into window chunks, at 2,048
+    and 8,192 tokens: the window is w = k + 1 and memory keeps the 34 - k residents the scorer ranks highest
+    (`results.<context>.{uncapped,capped}[k]`).
+  - `diagnostics/window-size/{random,reservoir}-memory/<sweep>` bypasses the scorer and fills memory by random
+    eviction or by a reservoir sample of every chunk that has left the window (seed 0). `budget-r{36,72,144,288}` reads
+    R chunks per query chunk at 8,192 tokens with w = 1, 5, 9, 13, 17, 25, 35 and 71 where at least one memory chunk is
+    left; `context-{2k,8k,16k,32k}` reads R = 36 with w = 1 and 13. Each layout is `results.w<w>-<rule>`; the
+    random-memory configs also read `sliding`, the sliding window at the same R.
+  - In Table 27 the learned-memory row at w = 1 is the k-hop stage's own evaluation and
+    `diagnostics/distance-cap/ssa-trainable`, its other rows `learned-memory` at 8,192 tokens, the random and
+    reservoir columns `budget-r36`, and the last row `sliding`.
+- **Retention probe.** `diagnostics/retention-probe/{ssa-pretrained,ssa-trainable}` records the scorer's decisions
+  on 128 windows of 8,192 held-out tokens and writes `summary.json` and `overlap-by-step.npz`; the overlap of one
+  window is the row mean of `overlap`.
+- **Forced retention rules (Table 25).** `diagnostics/forced-retention/{ssa-pretrained,ssa-trainable}` writes
+  `summary.json`: perplexity under `learned`, `swa` (the 34 most recent chunks) and `sink1_swa` (chunk 0 plus the
+  33 most recent), with `learned_forced_path` as the path control.
+- **Open-ended generation.** `diagnostics/sample-text/all-models` continues 16 held-out documents (128-token
+  prompts, 128 new tokens, greedy and top-p 0.9, seed 0) with 19 checkpoints (8 pretrained, 2 refined SSA, 9 after
+  the k-hop stage) and writes `samples.md`. It loads the corpus's tokenizer by name and revision from the Hugging
+  Face cache (`HF_HOME`); the GDN and HOLA checkpoints need `--hola-root`.
+
+The diagnostics read `data/language-test` and use one GPU each.
+
+## Training and inference cost
+
+Random weights and random token ids: no data and no checkpoint. One GPU; the paper used one NVIDIA RTX PRO 6000
+(96 GB). Each run writes `out/cost/<id>/<cell>.json` and `summary.csv`, records a cell that runs out of memory as
+`oom`, and skips finished cells when run again.
+
+```bash
+for id in train-grid train-400m-64k train-grid-64k train-400m-16h-32k-64k train-400m-16h \
+          infer-grid infer-grid-64k infer-400m-16h slice-gradient-check; do
+  python experiments/run_config.py run cost/$id --output-dir out
+done
+python experiments/run_config.py run cost/figure-400m --output-dir out   # needs uv, which adds matplotlib
+```
+
+Cell ids are `train-<shape>-t<context>-<kind>` and `infer-fast-<shape>-t<context>-<kind>`. Shape `400m` is the
+paper's 400M configuration (4 heads of dimension 256) and `400m-16h` its 367M row; `314m` is the 315M row and `1b`
+the 1.11B row. Training ratios (Tables 29, 31 and 32) divide `ms_per_1k_tokens` or `peak_allocated_gib` of the
+`hard` or `soft` cell by the `full` (Transformer) cell; Table 30 is `ms_per_1k_tokens` times the context length.
+Inference (Tables 29, 31 and 33) uses `ms_per_generated_token`, `prompt_seconds` and `kv_state_mib` of the
+`ssa-block32` and `transformer` cells. `slice-gradient-check` runs on CPU and reports how far the gradients of
+sliced re-scoring are from one pass. The times per update of the 400M training runs (Table 28) come from those
+runs' training logs and are not produced by a script.
 
 ## Known limits
 

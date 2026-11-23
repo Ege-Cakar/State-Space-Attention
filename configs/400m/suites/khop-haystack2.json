@@ -1,0 +1,4 @@
+[
+  {"context_limit": 8192, "data": "@data:khop-haystack/data/test-start", "generation_length": "reference_length", "kind": "task", "max_new_tokens": 256, "metric": "khop_whole_sequence_exact", "protocol": {"split": "haystack-test-start", "task": "khop"}, "skip_special_tokens": false},
+  {"context_limit": 8192, "data": "@data:khop-haystack/data/test-uniform", "generation_length": "reference_length", "kind": "task", "max_new_tokens": 256, "metric": "khop_whole_sequence_exact", "protocol": {"split": "haystack-test-uniform", "task": "khop"}, "skip_special_tokens": false}
+]

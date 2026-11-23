@@ -1,0 +1,23 @@
+{
+ "id": "diagnostics/distance-cap/ssa-trainable",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/distance_cap.py",
+ "checkpoints": {
+  "checkpoint": "posttrain/khop/ssa-trainable/extra880"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--contexts",
+  "2048",
+  "8192",
+  "--unbound-cap",
+  "8192",
+  "--cap",
+  "2032"
+ ],
+ "outputs": [
+  "summary.json"
+ ]
+}

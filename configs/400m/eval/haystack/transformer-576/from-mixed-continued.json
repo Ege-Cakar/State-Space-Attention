@@ -1,0 +1,25 @@
+{
+ "id": "eval/haystack/transformer-576/from-mixed-continued",
+ "kind": "eval",
+ "train": "posttrain/haystack/transformer-576/from-mixed-continued",
+ "step": "final",
+ "tests": {
+  "test-start": "@data:khop-haystack/data/test-start",
+  "test-uniform": "@data:khop-haystack/data/test-uniform"
+ },
+ "wrapper": "evaluate_with_hops",
+ "options": [
+  "--metric",
+  "khop_whole_sequence_exact",
+  "--max-new-tokens",
+  "256",
+  "--context-limit",
+  "8192",
+  "--generation-length",
+  "reference_length",
+  "--no-skip-special-tokens",
+  "--include-predictions",
+  "--generation-strategy",
+  "kv_cache"
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "id": "figure-400m",
+ "about": "Figure: cost of our 400M configuration against context length, from the runs it names (run them first).",
+ "python": [
+  "uv",
+  "run",
+  "--no-project",
+  "--with",
+  "matplotlib",
+  "python"
+ ],
+ "entry": "experiments/diagnostics/cost_figure.py",
+ "args": [
+  "--train",
+  "train-grid,train-400m-64k,train-grid-64k",
+  "--infer",
+  "infer-grid,infer-grid-64k"
+ ]
+}

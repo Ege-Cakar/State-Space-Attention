@@ -1,0 +1,32 @@
+{
+ "id": "eval/eviction/transformer-2k/snapkv",
+ "kind": "eval",
+ "train": "posttrain/khop/transformer-2k/extra880",
+ "step": "final",
+ "kv_eviction": "snapkv",
+ "indices": [
+  0,
+  5,
+  8,
+  11,
+  14,
+  17,
+  20,
+  34,
+  36,
+  38,
+  40,
+  42,
+  44,
+  46,
+  48,
+  50,
+  52,
+  54,
+  56,
+  58
+ ],
+ "predictions": [
+  0
+ ]
+}

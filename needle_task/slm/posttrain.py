@@ -66,7 +66,9 @@ def _parent(spec):
 
 def run_config(config, parent):
     """A run's config: its settings plus the parent's model, adapted to the run's context and window."""
-    cfg = dict(copy.deepcopy(config), model=copy.deepcopy(parent['model']), stage='finetune')
+    cfg = dict(copy.deepcopy(config), stage='finetune')
+    if 'learned_eviction' not in cfg['protocol']:  # that chain declares its model: the parent's reader plus eviction gates
+        cfg['model'] = copy.deepcopy(parent['model'])
     if (is_continuation(cfg) or is_refinement(cfg) or is_scorer_refinement(cfg)) != (parent['stage'] == 'finetune'):
         raise ValueError('Continuation protocol requires an explicitly declared fine-tune parent')
     reader = cfg['model']['reader']
@@ -86,6 +88,9 @@ def run_config(config, parent):
     if 'slot_bias_ablation' in cfg['protocol']:
         if reader.get('seg_bias') is not True:raise ValueError('Bias-off replay requires a bias-on parent')
         reader['seg_bias']=False
+    if 'rebuttal_ablation' in cfg['protocol']:
+        from .rebuttal_ablation import apply_model
+        apply_model(cfg)
     return cfg
 
 
@@ -200,7 +205,7 @@ def _plans(spec):
         if not isinstance(name,str) or not re.fullmatch(r'[a-zA-Z0-9_-]+',name) or name in names:
             raise ValueError('Run names must be unique safe path components')
         names.add(name); parent = parents[cell['parent']]
-        if 'model' in cell['config'] or 'stage' in cell['config']:
+        if ('model' in cell['config']) != ('learned_eviction' in cell['config']['protocol']) or 'stage' in cell['config']:
             raise ValueError('Model and stage are inherited from the pretrained parent')
         cfg = run_config(cell['config'], parent); reader = cfg['model']['reader']
         validate_run(cfg)
@@ -369,6 +374,7 @@ def main():
     run = sub.add_parser('run'); run.add_argument('--manifest',required=True); run.add_argument('--name',required=True)
     run.add_argument('--resume',action='store_true')
     run.add_argument('--retain-every',type=int,help='Keep step checkpoints only at multiples of N (and the end)')
+    run.add_argument('--stop-after',type=int,help='Stop after this update, a success (the schedules stay those of the full run)')
     evaluate = sub.add_parser('evaluate'); evaluate.add_argument('--manifest',required=True); evaluate.add_argument('--name',required=True)
     evaluate.add_argument('--index',type=int,required=True); evaluate.add_argument('--output',required=True)
     evaluate.add_argument('--step',default='final',type=lambda v: v if v in ('final','parent') else int(v),
@@ -397,8 +403,14 @@ def main():
                 if int(os.environ.get('RANK','0')) == 0:
                     retention_policy(entry, args.retain_every)
                 cmd += ['--io-policy',str(policy)]
+            if args.stop_after is not None: cmd += ['--stop-after',str(args.stop_after)]
             with _run_lock(entry['output']):
-                train_main(cmd)
+                try:
+                    train_main(cmd)
+                except SystemExit as stopped:  # the trainer exits 75 when it stops early; a planned stop is a success
+                    step = torch.load(Path(entry['output'])/'latest.pt',map_location='cpu',weights_only=False,mmap=True)['step']
+                    if stopped.code != 75 or args.stop_after is None or step != args.stop_after:
+                        raise
         else:
             from .evaluate import main as evaluate_main
             if not 0<=args.index<len(entry['evaluations']):

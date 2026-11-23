@@ -80,6 +80,9 @@ def optimizer_scales(optimizer,cfg,*,initialize):
     if 'khop_extra_data' in cfg['protocol']:
         from .khop_extra_data import initialize_optimizer_scales
         return initialize_optimizer_scales(optimizer,cfg,initialize)
+    if 'khop_haystack' in cfg['protocol']:
+        from .khop_haystack import initialize_optimizer_scales
+        return initialize_optimizer_scales(optimizer,cfg,initialize)
     if 'reader_lr_ablation' not in cfg['protocol']:return
     scale=validate(cfg)
     from .matched_continuation import EXTENSION

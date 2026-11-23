@@ -1,0 +1,63 @@
+{
+ "id": "data/khop-haystack",
+ "kind": "data",
+ "producer": "khop_haystack",
+ "spec": {
+  "kind": "corpora",
+  "priors": [
+   "@data:khop-n256/data/train",
+   "@data:khop-n256/data/validation",
+   "@data:khop-n256/data/test",
+   "@data:khop-fresh/data/train",
+   "@data:khop-extra880/data/train",
+   "@data:khop-atomic/data/joint-s100",
+   "@data:khop-atomic/data/heldout/n256",
+   "@data:khop-bpe24960/data/joint-s100"
+  ],
+  "sources": [
+   {
+    "seed": 400,
+    "examples": 112640,
+    "corpora": [
+     {
+      "name": "train",
+      "filler": "@data:khop-haystack-filler/train",
+      "offset_seed": 410,
+      "placements": [
+       "start",
+       "uniform"
+      ]
+     }
+    ]
+   },
+   {
+    "seed": 401,
+    "examples": 768,
+    "corpora": [
+     {
+      "name": "test-start",
+      "filler": "@data:khop-haystack-filler/eval",
+      "offset_seed": 411,
+      "placements": [
+       "start"
+      ]
+     },
+     {
+      "name": "test-uniform",
+      "filler": "@data:khop-haystack-filler/eval",
+      "offset_seed": 411,
+      "placements": [
+       "uniform"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "about": "K-hop inside 8K inputs: rows of 8,192 tokens, filler with the 258-token block ^k{source} at the start or at a uniform offset, then ?= and the 256-token answer (loss on the answer only); hops 4/8/16 in rotation, sources new against every prior N=256 corpus. train: 112,640 rows alternating the two placements (seeds 400/410); test-start and test-uniform: the same 768 rows and filler windows (seeds 401/411), only the block position differs.",
+ "content_digests": {
+  "khop-haystack/data/test-start": "8e207aee29772f278c3a00a7a2283cae118140cb46c170d1eac8bdc4e3cbdd21",
+  "khop-haystack/data/test-uniform": "72e2cc39155a2e0b4eb16ac53452e05ab32eaddff932b839bbd04517f15f0126",
+  "khop-haystack/data/train": "a58fc33ee9db41bb68e342e04b8d716f0e8e2ade4df59bdb978f9f8f8b8897ab"
+ }
+}

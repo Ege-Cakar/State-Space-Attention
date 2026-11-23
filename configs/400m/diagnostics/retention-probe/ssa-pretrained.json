@@ -1,0 +1,19 @@
+{
+ "id": "diagnostics/retention-probe/ssa-pretrained",
+ "kind": "diagnostic",
+ "entry": "experiments/diagnostics/retention_probe.py",
+ "checkpoints": {
+  "checkpoint": "pretrain/ssa"
+ },
+ "data": {
+  "corpus": "@data:language-test"
+ },
+ "args": [
+  "--context",
+  "8192"
+ ],
+ "outputs": [
+  "summary.json",
+  "overlap-by-step.npz"
+ ]
+}

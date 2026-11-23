@@ -1,0 +1,306 @@
+{
+ "id": "posttrain/dms/khop-fresh",
+ "kind": "posttrain",
+ "parent": "posttrain/dms/khop-original",
+ "builder": "learned_eviction",
+ "args": {
+  "method": "dms",
+  "stage": "fresh",
+  "reference": "posttrain/khop/transformer-2k/fresh",
+  "eviction": {
+   "window": 256,
+   "tau": 0.1,
+   "logit_scale": 100.0,
+   "logit_offset": 5.0,
+   "final_cr": 24.87460815047022,
+   "cr_updates": 2387
+  }
+ },
+ "evaluations": "khop-validation1",
+ "resources": {
+  "nproc_per_node": 2,
+  "micro_batch_size": 1,
+  "retain_every": 440
+ },
+ "readouts": [
+  440
+ ],
+ "expect": {
+  "checkpoint_every": 25,
+  "context": 8192,
+  "data": "@data:khop-fresh/data/train",
+  "data_order": "stored",
+  "family": "khop",
+  "global_batch_tokens": 524288,
+  "grad_checkpoint": true,
+  "max_steps": 440,
+  "micro_batch_size": 1,
+  "optimizer": {
+   "betas": [
+    0.9,
+    0.95
+   ],
+   "clip_norm": 1.0,
+   "decay": "hf_trainer",
+   "eps": 1e-08,
+   "lr": 3e-05,
+   "min_lr_ratio": 1.0,
+   "warmup_steps": 0,
+   "weight_decay": 0.01
+  },
+  "precision": "bfloat16",
+  "protocol": {
+   "initialization": "completed_finetune_staged_refinement_v1",
+   "recipe": "fresh-hard-continuation-20261011-v1",
+   "optimizer_initialization": "preserved_adamw",
+   "loss_reduction": "global_example_mean",
+   "budget_unit": "input_tokens",
+   "data_mode": "fresh_once",
+   "unique_training_examples": 28160,
+   "tasks": [
+    "khop"
+   ],
+   "task_example_weights": {
+    "khop": 28160
+   },
+   "refinement": {
+    "freeze_reader_steps": 0,
+    "reader_lr_scale": 1.0,
+    "scorer_lr_scale": 1.0
+   },
+   "family_recovery_quota": false,
+   "task_recovery_diagnostics": false,
+   "parent_corpus_identity": "<sha256>",
+   "fresh_data": {
+    "kind": "higher",
+    "data": "@data:khop-fresh/data/train",
+    "examples": 28160,
+    "tasks": [
+     "khop"
+    ],
+    "task_counts": {
+     "khop": 28160
+    },
+    "corpus_identity": "<sha256>"
+   },
+   "learned_eviction": {
+    "version": "learned-eviction-20261113-v1",
+    "method": "dms",
+    "stage": "fresh",
+    "prior_updates": 8240,
+    "trim_padding": true,
+    "reference_config_json": {
+     "checkpoint_every": 25,
+     "context": 8192,
+     "data": "@data:khop-fresh/data/train",
+     "data_order": "stored",
+     "family": "khop",
+     "global_batch_tokens": 524288,
+     "grad_checkpoint": true,
+     "max_steps": 440,
+     "micro_batch_size": 1,
+     "model": {
+      "architecture": "transformer",
+      "reader": {
+       "attention_mode": "standard",
+       "attention_multiplier": 1.0,
+       "d_ff": 3616,
+       "d_model": 1024,
+       "dropout": 0.1,
+       "input_conv_width": 0,
+       "max_seq_len": 8192,
+       "n_heads": 4,
+       "n_layers": 24,
+       "rope_theta": 10000.0,
+       "vocab_size": 32000
+      }
+     },
+     "optimizer": {
+      "betas": [
+       0.9,
+       0.95
+      ],
+      "clip_norm": 1.0,
+      "decay": "hf_trainer",
+      "eps": 1e-08,
+      "lr": 3e-05,
+      "min_lr_ratio": 1.0,
+      "warmup_steps": 0,
+      "weight_decay": 0.01
+     },
+     "precision": "bfloat16",
+     "protocol": {
+      "budget_unit": "input_tokens",
+      "data_mode": "fresh_once",
+      "family_recovery_quota": false,
+      "fresh_data": {
+       "corpus_identity": "<sha256>",
+       "data": "@data:khop-fresh/data/train",
+       "examples": 28160,
+       "kind": "higher",
+       "task_counts": {
+        "khop": 28160
+       },
+       "tasks": [
+        "khop"
+       ]
+      },
+      "initialization": "completed_finetune_staged_refinement_v1",
+      "loss_reduction": "global_example_mean",
+      "lr_history_match": {
+       "parent_config_identity": "<sha256>",
+       "reference_config_identity": "<sha256>",
+       "reference_config_json": {
+        "checkpoint_every": 25,
+        "context": 8192,
+        "data": "@data:khop-fresh/data/train",
+        "data_order": "stored",
+        "family": "khop",
+        "global_batch_tokens": 524288,
+        "grad_checkpoint": true,
+        "max_steps": 440,
+        "micro_batch_size": 1,
+        "model": {
+         "architecture": "transformer",
+         "reader": {
+          "attention_mode": "standard",
+          "attention_multiplier": 1.0,
+          "d_ff": 3616,
+          "d_model": 1024,
+          "dropout": 0.1,
+          "input_conv_width": 0,
+          "max_seq_len": 8192,
+          "n_heads": 4,
+          "n_layers": 24,
+          "rope_theta": 10000.0,
+          "vocab_size": 32000
+         }
+        },
+        "optimizer": {
+         "betas": [
+          0.9,
+          0.95
+         ],
+         "clip_norm": 1.0,
+         "decay": "hf_trainer",
+         "eps": 1e-08,
+         "lr": 0.0001,
+         "min_lr_ratio": 1.0,
+         "warmup_steps": 0,
+         "weight_decay": 0.01
+        },
+        "precision": "bfloat16",
+        "protocol": {
+         "budget_unit": "input_tokens",
+         "data_mode": "fresh_once",
+         "family_recovery_quota": false,
+         "fresh_data": {
+          "corpus_identity": "<sha256>",
+          "data": "@data:khop-fresh/data/train",
+          "examples": 28160,
+          "kind": "higher",
+          "task_counts": {
+           "khop": 28160
+          },
+          "tasks": [
+           "khop"
+          ]
+         },
+         "initialization": "completed_finetune_staged_refinement_v1",
+         "loss_reduction": "global_example_mean",
+         "optimizer_initialization": "preserved_adamw",
+         "parent_config_identity": "<sha256>",
+         "parent_corpus_identity": "<sha256>",
+         "reader_sha256": "<sha256>",
+         "recipe": "fresh-hard-continuation-20261011-v1",
+         "refinement": {
+          "freeze_reader_steps": 0,
+          "reader_lr_scale": 1.0,
+          "scorer_lr_scale": 1.0
+         },
+         "task_example_weights": {
+          "khop": 28160
+         },
+         "task_recovery_diagnostics": false,
+         "tasks": [
+          "khop"
+         ],
+         "unique_training_examples": 28160
+        },
+        "retain_checkpoints": true,
+        "seed": 100,
+        "soft_fraction": 0.0,
+        "ssa_training": null,
+        "stage": "finetune",
+        "total_tokens": null,
+        "wandb": "<wandb>"
+       },
+       "reference_parent_config_identity": "<sha256>",
+       "source_identity": "<sha256>",
+       "stage": "fresh",
+       "version": "final-lr-history-20261013-v1",
+       "wandb_name_json": "<wandb>"
+      },
+      "optimizer_initialization": "preserved_adamw",
+      "parent_config_identity": "<sha256>",
+      "parent_corpus_identity": "<sha256>",
+      "reader_sha256": "<sha256>",
+      "recipe": "fresh-hard-continuation-20261011-v1",
+      "refinement": {
+       "freeze_reader_steps": 0,
+       "reader_lr_scale": 1.0,
+       "scorer_lr_scale": 1.0
+      },
+      "task_example_weights": {
+       "khop": 28160
+      },
+      "task_recovery_diagnostics": false,
+      "tasks": [
+       "khop"
+      ],
+      "unique_training_examples": 28160
+     },
+     "retain_checkpoints": true,
+     "seed": 100,
+     "soft_fraction": 0.0,
+     "ssa_training": null,
+     "stage": "finetune",
+     "total_tokens": null,
+     "wandb": "<wandb>"
+    }
+   }
+  },
+  "retain_checkpoints": true,
+  "seed": 100,
+  "soft_fraction": 0.0,
+  "ssa_training": null,
+  "total_tokens": null,
+  "wandb": "<wandb>",
+  "stage": "finetune",
+  "model": {
+   "architecture": "transformer_dms",
+   "reader": {
+    "vocab_size": 32000,
+    "max_seq_len": 8192,
+    "n_layers": 24,
+    "d_model": 1024,
+    "n_heads": 4,
+    "d_ff": 3616,
+    "dropout": 0.1,
+    "rope_theta": 10000.0,
+    "attention_mode": "standard",
+    "attention_multiplier": 1.0,
+    "input_conv_width": 0
+   },
+   "eviction": {
+    "window": 256,
+    "tau": 0.1,
+    "logit_scale": 100.0,
+    "logit_offset": 5.0,
+    "final_cr": 24.87460815047022,
+    "cr_updates": 2387
+   }
+  }
+ },
+ "recorded_digest": "f382604d072497be3eb0cff146cd6964ec746ff344a19beae2c499a051e2c9ac"
+}

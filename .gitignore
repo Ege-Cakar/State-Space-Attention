@@ -8,3 +8,6 @@ checkpoints/
 *.pt
 /data/
 /outputs/
+.scratch/
+.DS_Store
+.claude/

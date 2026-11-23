@@ -5,14 +5,14 @@ file holds one run per line; a run's `id` is `<file>/<run name>`, where the run 
 
 | File | Runs | Tables |
 |---|---|---|
-| `suite_3m.jsonl` | 816 | 5, 6, 8, 9, 10, 11 |
-| `suite_3m_lalte_patched.jsonl` | 17 (laLTE with the short-sequence training patch) | 5, 9 |
-| `20m.jsonl` | 20 | 1 |
-| `20m_khop_fresh_data.jsonl` | 20 | 1, 7 |
-| `20m_mkvt_pretrain.jsonl`, `20m_mkvt_pretrain_std.jsonl` | 48, 48 | 21, 23 |
-| `20m_mkvt_auxiliary.jsonl` | 12 | 21 |
-| `20m_ssa_pretrain.jsonl` | 48 | 24 |
-| `cued_rescore.jsonl` | 9 evaluations at 3,072 tokens | 5, 8 |
+| `suite_3m.jsonl` | 816 | 3, 4, 7, 8, 9, 10 |
+| `suite_3m_lalte_patched.jsonl` | 17 (laLTE with the short-sequence training patch) | 3, 8 |
+| `20m.jsonl` | 20 | 6 |
+| `20m_khop_fresh_data.jsonl` | 20 | 5, 6 |
+| `20m_mkvt_pretrain.jsonl`, `20m_mkvt_pretrain_std.jsonl` | 48, 48 | 34, 36 |
+| `20m_mkvt_auxiliary.jsonl` | 12 | 34 |
+| `20m_ssa_pretrain.jsonl` | 48 | 37 |
+| `cued_rescore.jsonl` | 9 evaluations at 3,072 tokens | 3, 7 |
 
 ## Fields
 

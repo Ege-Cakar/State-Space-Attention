@@ -1,0 +1,25 @@
+{
+ "id": "train-400m-16h",
+ "about": "The other training cells of the 367M shape: Transformer and hard phase at 2K-16K, soft phase at 2K-64K.",
+ "entry": "experiments/diagnostics/cost_grid.py",
+ "args": [
+  "--timeout",
+  "1800"
+ ],
+ "cells": [
+  "train-400m-16h-t2048-full",
+  "train-400m-16h-t2048-hard",
+  "train-400m-16h-t4096-full",
+  "train-400m-16h-t4096-hard",
+  "train-400m-16h-t8192-full",
+  "train-400m-16h-t8192-hard",
+  "train-400m-16h-t16384-full",
+  "train-400m-16h-t16384-hard",
+  "train-400m-16h-t2048-soft",
+  "train-400m-16h-t4096-soft",
+  "train-400m-16h-t8192-soft",
+  "train-400m-16h-t16384-soft",
+  "train-400m-16h-t32768-soft",
+  "train-400m-16h-t65536-soft"
+ ]
+}

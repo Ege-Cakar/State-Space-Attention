@@ -295,6 +295,10 @@ def decide_oracle(oracle_keep: torch.Tensor, C: int):
 
 ATTN_CAPTURE: list | None = None   # diag probes: when a list, the gather path appends
                                    # (t0, softmax probs [B,nt,H,C,Nk]) per layer call
+MEMORY_DISTANCE_CAP: int | None = None  # evaluation-only diagnostic (slm/position_cap.py): when set,
+                                         # memory keys are read at most this many tokens before the query chunk
+MEMORY_SEG_KEEP: torch.Tensor | None = None  # evaluation-only diagnostic (slm/window_conversion.py): [B, T, M] bool;
+                                             # when set, memory slots marked False are read without the segment bias
 SCORE_NORM_SIGMA = (0.05, 20.0)   # clamp on the per-slate rms: floor stops near-tie noise
                                   # amplification, ceiling retains a residue of scale signal
 
@@ -335,10 +339,20 @@ def sweep_decisions(scorer, feats: torch.Tensor, T: int, cfg, protect: torch.Ten
     state = [None]                                            # [B, Ml] smoothed resident scores
 
     use_pos = getattr(scorer, "posf", None) is not None       # --scorer-pos-feats: slate positions
+    mode = getattr(scorer, "mode", "rescore")
+    if mode != "rescore" and (beta or norm):
+        raise ValueError("score modes 'entry'/'chunk' exclude score EMA and score normalization")
+    table = None if mode == "rescore" else entry_table(scorer, feats, cfg)   # lifelong entry scores
 
     def decide(e, k, full_ids):
-        kw = {"slate_pos": full_ids.float() / 1024.0} if use_pos else {}
-        scores = scorer(feats[b, full_ids[:, :-1]], feats[:, k - w][:, None], feats[:, k - w + 1: k + 1], **kw)
+        if table is not None:                                 # 'entry' scores ONLY the candidate, in the
+            if mode == "entry":                               # full slate context; residents keep theirs
+                table[:, k - w] = scorer(feats[b, full_ids[:, :-1]], feats[:, k - w][:, None],
+                                         feats[:, k - w + 1: k + 1])[:, -1]
+            scores = table.gather(1, full_ids)
+        else:
+            kw = {"slate_pos": full_ids.float() / 1024.0} if use_pos else {}
+            scores = scorer(feats[b, full_ids[:, :-1]], feats[:, k - w][:, None], feats[:, k - w + 1: k + 1], **kw)
         if norm:
             scores = standardize_scores(scores)
         if beta:
@@ -407,6 +421,16 @@ def forward_parallel(model: SSAModel, input_ids: torch.Tensor, mem: Membership, 
     if use_flex is True and not flex_ok:
         raise ValueError("flex attention needs original positions; backward needs CUDA")
     use_flex = flex_ok if use_flex is None else use_flex
+    cap = MEMORY_DISTANCE_CAP
+    if cap is not None:
+        if model.training or torch.is_grad_enabled() or cap % C or cap < (w + 1) * C:
+            raise ValueError("the memory distance cap is evaluation-only and a chunk multiple beyond the window")
+        use_flex = False                                  # the gather path ropes memory keys per query chunk
+    seg_keep = MEMORY_SEG_KEEP
+    if seg_keep is not None:
+        if model.training or torch.is_grad_enabled() or seg_keep.shape != (B, T, M):
+            raise ValueError("the segment-bias mask is evaluation-only and shaped [B, T, M]")
+        use_flex = False                                  # the gather path adds the segment bias per slot
 
     # own_cos/own_sin [T, C, Dh]; mem_cos/mem_sin [T, M, C, Dh] (reindex only). original mode:
     # memory keys are roped at their SOURCE positions, so gather-then-rope == rope-then-gather —
@@ -505,13 +529,17 @@ def forward_parallel(model: SSAModel, input_ids: torch.Tensor, mem: Membership, 
             win_idx = (torch.arange(t0, t1, device=dev)[:, None] - w
                        + torch.arange(w, device=dev)[None]).clamp(min=0)
 
-            if mem_cos is None:                                           # original positions
+            if cap is not None:                     # each kept chunk at most `cap` tokens before the query chunk
+                starts = torch.maximum(idx * C, torch.arange(t0, t1, device=dev)[None, :, None] * C - cap)
+                cos, sin = rope_tables(starts[..., None] + torch.arange(C, device=dev), Dh, cfg.rope_theta, dt)
+                mem_k = apply_rope(ks[b_idx, idx], cos[:, :, :, None], sin[:, :, :, None])
+            elif mem_cos is None:                                         # original positions
                 mem_k = ks_own[b_idx, idx]                                 # [B,nt,M,H,C,Dh]
             else:                                                         # reindex positions
                 mem_k = apply_rope(ks[b_idx, idx], mem_cos[None, t0:t1, :, None],
                                    mem_sin[None, t0:t1, :, None])
             if seg is not None:
-                mem_k = mem_k + seg
+                mem_k = mem_k + (seg if seg_keep is None else seg * seg_keep[:, t0:t1, :, None, None, None].to(seg.dtype))
             win_k = ks_own[:, win_idx] if w else ks_own.new_empty(B, nt, 0, H, C, Dh)
 
             def flat(t):                                                  # [B,nt,n,H,C,Dh] -> [B,nt,H,nC,Dh]
@@ -645,8 +673,14 @@ class TokenScorer(nn.Module):
     the backbone would have handed it for free."""
 
     def __init__(self, cfg, dim: int = 128, layers: int = 1, age_gain: float = 0.0,
-                 pos_feats: bool = False):
+                 pos_feats: bool = False, mode: str = "rescore"):
         super().__init__()
+        # mode (score_mode, the component ablations): 'rescore' re-scores every resident
+        # at every eviction; 'entry' and 'chunk' give each chunk ONE lifelong score (see
+        # entry_table). A plain attribute, not a parameter: checkpoints load unchanged.
+        if mode not in SCORE_MODES or (mode != "rescore" and (age_gain or pos_feats)):
+            raise ValueError("score modes 'entry'/'chunk' support the plain scorer only")
+        self.mode = mode
         from types import SimpleNamespace
         shim = SimpleNamespace(d_model=dim, d_ff=4 * dim, dropout=cfg.dropout)
         self.M = cfg.mem_chunks
@@ -676,11 +710,13 @@ class TokenScorer(nn.Module):
         self.age_gain = nn.Parameter(torch.tensor(float(age_gain))) if age_gain else None
         self.posf = nn.Linear(1, dim, bias=False) if pos_feats else None
 
-    def forward(self, res, cand, win, slate_pos=None):  # token embeddings [B,M,C,d],[B,1,C,d],[B,w,C,d]
+    def forward(self, res, cand, win, slate_pos=None, cand_seg=False):  # [B,M,C,d],[B,1,C,d],[B,w,C,d]
         B, _, C, _ = res.shape
         x = self.inp(torch.cat([res, cand], dim=1)) + self.pos.weight[None, None]  # [B,M+1,C,dim]
         ns = x.size(1)
         ids = torch.arange(ns, device=x.device)
+        if cand_seg:              # a short slate's candidate keeps the candidate segment M (a no-op
+            ids[-1] = self.M      # on full slates, where the candidate already sits in slot M)
         x = x + self.seg(ids)[None, :, None, :]
         toks = [x.reshape(B, ns * C, -1)]
         if win.size(1) > 0:
@@ -909,6 +945,44 @@ def batched_scorer(scorer, feats: torch.Tensor, mem: Membership, cfg, e_offset: 
     scores = scorer(mem_f.reshape(B * E, Ml, C, d), cand_f.reshape(B * E, 1, C, d),
                     win_f.reshape(B * E, w, C, d), **kw)
     return scores.view(B, E, Ml + 1)
+
+
+SCORE_MODES = ("rescore", "entry", "chunk")
+
+
+def chunk_scores(scorer, feats: torch.Tensor) -> torch.Tensor:
+    """score_mode 'chunk': every chunk scored ALONE by the same scorer, head(chunk_cls(chunk)),
+    with no residents and no window. [B, T, C, d] -> [B, T]."""
+    return scorer.head(scorer.chunk_cls(feats)).squeeze(-1)
+
+
+def entry_table(scorer, feats: torch.Tensor, cfg, mem: Membership | None = None,
+                batched=None) -> torch.Tensor:
+    """Lifelong per-chunk scores [B, T] for score_mode 'entry'/'chunk' (the component ablations).
+    Each chunk is scored ONCE, when it leaves the window, and keeps
+    that score. 'entry' reads the candidate's output of the full contextual scorer at that
+    moment: chunks admitted before memory fills against residents 0..j-1 (candidate segment
+    kept), later chunks from the slates recorded in `mem` through `batched` (default
+    batched_scorer; candidate of event e = chunk Ml + e). Without `mem` only the pre-fill
+    entries are set: the sweep fills the rest as it goes. Unset entries are 0 and never read."""
+    if scorer.mode == "chunk":
+        return chunk_scores(scorer, feats)
+    B, T = feats.shape[:2]
+    Ml, w = live_mem(cfg), cfg.window_chunks
+    cols = [scorer(feats[:, :j], feats[:, j:j + 1], feats[:, j + 1:j + 1 + w], cand_seg=True)[:, -1:]
+            for j in range(min(Ml, max(T - w, 0)))]
+    if mem is not None and mem.E:
+        cols.append((batched or batched_scorer)(scorer, feats, mem, cfg)[..., -1])
+    s = torch.cat(cols, 1) if cols else feats.new_zeros(B, 0)
+    return F.pad(s, (0, T - s.size(1)))
+
+
+def entry_slate_scores(scorer, feats: torch.Tensor, mem: Membership, cfg, batched=None) -> torch.Tensor:
+    """batched_scorer's drop-in for score_mode 'entry'/'chunk': [B, E, M+1] slates in which
+    every chunk carries its lifelong entry score. Soft-phase drop probabilities, STE weights,
+    distillation and recovery credit therefore all read entry scores, and each score's
+    gradient flows into the one event that produced it."""
+    return entry_table(scorer, feats, cfg, mem, batched).gather(1, mem.cands.flatten(1)).view_as(mem.cands)
 
 
 def checkpointed_batched_scorer(scorer, feats: torch.Tensor, mem: Membership, cfg,

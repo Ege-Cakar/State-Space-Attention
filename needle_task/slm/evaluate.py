@@ -24,7 +24,7 @@ EXACT_METRICS = {'mkvt_answer_exact', 'khop_whole_sequence_exact',
 GENERATION_LENGTHS = ('fixed', 'reference_length')
 
 
-GENERATION_STRATEGIES = ('auto', 'full_prefix_recompute', 'cached_verified')
+GENERATION_STRATEGIES = ('auto', 'full_prefix_recompute', 'cached_verified', 'kv_cache')
 LEGACY_STRATEGIES = ('cached',)  # unverified K/V cache, called only by the Oct 13 parity probes (r1/r2)
 
 
@@ -36,6 +36,12 @@ def resolve_generation_strategy(model, metric, requested='auto'):
         raise ValueError('Unknown evaluation metric')
     if requested == 'cached':
         return 'teacher_forced_next_token' if metric == 'mqar_query_accuracy' else 'cached'
+    if requested == 'kv_cache':  # opt-in only: 'auto' never selects it
+        from .models import LocalLM, OfficialLM
+        if metric == 'mqar_query_accuracy' or not (type(model) is OfficialLM or (
+                type(model) is LocalLM and model.architecture == 'transformer')):
+            raise ValueError('KV-cache decoding covers generated tasks on Transformers and official GDN/HOLA')
+        return 'kv_cache'
     supported = False
     if metric != 'mqar_query_accuracy':
         from .models import LocalLM
@@ -143,14 +149,20 @@ def _forward(model, input_ids, mask):
         return model(input_ids, attention_mask=mask.bool(), phase=None, grad_checkpoint=False)
 
 
-def heldout_nll(model, corpus, *, batch_rows, context, device, journal=None):
-    """Return summed causal NLL, shifted target count, and their perplexity."""
+def heldout_nll(model, corpus, *, batch_rows, context, device, journal=None, kv_eviction=None):
+    """Return summed causal NLL, shifted target count, and their perplexity. kv_eviction='learned_cap576' scores each
+    row with the DCP/DMS streaming decoder under the cap (kv_learned_eviction) and reports its cache statistics."""
     if not isinstance(corpus, TokenCorpus) or isinstance(corpus, ExampleCorpus):
         raise TypeError('heldout_nll requires an LM TokenCorpus')
     if batch_rows < 1 or context < 2:
         raise ValueError('batch_rows must be positive and context must be at least two')
     capacity = batch_rows * context
     offset = targets = 0
+    caches = []
+    if kv_eviction is not None:
+        from .kv_learned_eviction import POLICY, learned_forward
+        if kv_eviction != POLICY:
+            raise ValueError('Held-out loss supports only the learned-eviction cap policy')
     nll = 0.0
     if journal is not None and journal.total != math.ceil(len(corpus.tokens)/capacity):
         raise ValueError('Journal batch count differs from language corpus')
@@ -163,22 +175,36 @@ def heldout_nll(model, corpus, *, batch_rows, context, device, journal=None):
                 index = offset // capacity
                 if journal is not None and index < len(journal.records):
                     record = journal.records[index]
-                    if (set(record) != {'index','offset','count','nll','targets'}
+                    keys = {'index','offset','count','nll','targets'} | ({'caches'} if kv_eviction is not None else set())
+                    if (set(record) != keys
                             or record['offset'] != offset or record['count'] != count
                             or record['targets'] != count-math.ceil(count/context)
                             or type(record['nll']) not in (int,float)
                             or not math.isfinite(record['nll']) or record['nll'] < 0):
                         raise ValueError('Invalid saved language batch')
                     batch_nll,batch_targets = record['nll'],record['targets']
+                    caches.extend(record.get('caches', []))
                 else:
+                    batch_caches = []
                     ids, labels, mask = corpus.batch(offset,batch_rows,context,count)
                     ids, labels, mask = (value.to(device) for value in (ids,labels,mask))
-                    logits = _forward(model,ids,mask).float(); shifted = labels[:,1:]
+                    if kv_eviction is None:
+                        logits = _forward(model,ids,mask).float()
+                    else:                         # rows are left-aligned; padding positions get no target
+                        logits = torch.zeros(*ids.shape, model.reader.cfg.vocab_size, device=ids.device)
+                        for i in range(ids.size(0)):
+                            n = int(mask[i].sum())
+                            if n:
+                                row, cache = learned_forward(model, ids[i:i+1, :n]); batch_caches.append(cache['end'])
+                                logits[i, :n] = row[0].float()
+                    shifted = labels[:,1:]
                     batch_targets = int((shifted != -100).sum())
                     batch_nll = float(F.cross_entropy(logits[:,:-1].reshape(-1,logits.shape[-1]),
                         shifted.reshape(-1),ignore_index=-100,reduction='sum'))
                     if journal is not None:
-                        journal.append(dict(index=index,offset=offset,count=count,nll=batch_nll,targets=batch_targets))
+                        journal.append(dict(index=index,offset=offset,count=count,nll=batch_nll,targets=batch_targets,
+                                            **({'caches': batch_caches} if kv_eviction is not None else {})))
+                    caches.extend(batch_caches)
                 nll += batch_nll; targets += batch_targets
                 offset += count
     finally:
@@ -187,7 +213,21 @@ def heldout_nll(model, corpus, *, batch_rows, context, device, journal=None):
         raise ValueError('Held-out corpus has no causal loss targets')
     return {'nll': nll, 'targets': targets, 'perplexity': math.exp(nll / targets),
             'protocol': {'batch_rows': batch_rows, 'context': context},
+            **({'kv_eviction': kv_eviction, 'cache': summarize_caches(caches)} if kv_eviction is not None else {}),
             'corpus_identity': corpus.identity}
+
+
+def summarize_caches(rows):
+    """Learned-eviction cache statistics over rows (kv_learned_eviction.stats); rows resumed from a journal written
+    before statistics existed are not counted."""
+    rows = [r for r in rows if r]
+    if not rows:
+        return dict(rows=0)
+    mean = lambda k: sum(r[k] for r in rows) / len(rows)
+    return dict(rows=len(rows), rule_mean=mean('rule_mean'), rule_max=max(r['rule_max'] for r in rows),
+                kept_mean=mean('kept_mean'), kept_max=max(r['kept_max'] for r in rows),
+                rule_peak=max(r['rule_peak'] for r in rows), cap_removals=sum(r['cap_removals'] for r in rows),
+                rows_with_cap_removals=sum(r['cap_removals'] > 0 for r in rows))
 
 
 def greedy_generate(model, input_ids, *, max_new_tokens, context_limit, device,
@@ -284,8 +324,11 @@ def _load_tokenizer(manifest):
 def evaluate_prepared(model, root, *, metric, max_new_tokens, context_limit, device,
                       tokenizer=None, skip_special_tokens=None, generation_length=None,
                       expected_data_identity=None, generation_strategy='auto', journal=None,
-                      row_start=0, row_stop=None, include_predictions=False):
+                      row_start=0, row_stop=None, include_predictions=False, kv_eviction=None):
     """Evaluate a prepared task corpus by its explicitly selected metric.
+
+    kv_eviction: decode and teacher-force a full-attention Transformer under a training-free KV eviction
+    policy (needle_task.slm.kv_evict, kv_evict_paper, kv_compact_am, kv_learned_eviction).
 
     row_start/row_stop select a contiguous shard of the canonical rows (journal records are
     indexed relative to row_start); include_predictions adds per-row predictions to the result.
@@ -326,11 +369,21 @@ def evaluate_prepared(model, root, *, metric, max_new_tokens, context_limit, dev
     if generation_strategy == 'cached':
         from .cached_decode import cached_greedy_generate
         generate = cached_greedy_generate
+    if generation_strategy == 'kv_cache':
+        from .kv_cache import kv_cache_greedy_generate
+        generate = kv_cache_greedy_generate
+    if kv_eviction is not None:
+        from functools import partial
+        from .kv_evict import eviction_settings, evicting_forward, evicting_greedy_generate
+        generate = partial(evicting_greedy_generate, policy=kv_eviction)
+        generation_strategy = 'kv_eviction_' + kv_eviction
     if journal is not None and journal.total != row_stop - row_start:
         raise ValueError('Journal example count differs from corpus')
     counts = dict.fromkeys(('native_verification_calls', 'native_prefill_calls',
                             'draft_mismatches', 'drafted_tokens_per_row'), 0)
     verified = generation_strategy == 'cached_verified'
+    from .kv_learned_eviction import POLICY as LEARNED
+    learned = kv_eviction == LEARNED; caches = []      # DCP/DMS: per-row cache statistics
     predictions, references, indices = [], [], []
     modes = [(module, module.training) for module in model.modules()]
     model.eval()
@@ -374,29 +427,42 @@ def evaluate_prepared(model, root, *, metric, max_new_tokens, context_limit, dev
             if journal is not None and slot < len(journal.records):
                 record = journal.records[slot]
                 if (set(record) != ({'index','prediction','reference','query_indices'} |
-                                    ({'verification'} if verified else set()))
+                                    ({'verification'} if verified else set()) | ({'cache'} if learned else set()))
                         or record['reference'] != reference or record['query_indices'] != query):
                     raise ValueError('Journal reference or query indices differ from prepared data')
                 predicted = record['prediction']
                 verification = record.get('verification', {})
+                cache = record.get('cache')
             else:
-                verification = {}
+                verification = {}; cache = None
                 ids = torch.tensor(raw,device=device)[None]
                 if metric == 'mqar_query_accuracy':
-                    with torch.no_grad():logits = _forward(model,ids,torch.ones_like(ids,dtype=torch.bool))
+                    with torch.no_grad():
+                        if learned:
+                            from .kv_learned_eviction import learned_forward
+                            logits, cache = learned_forward(model, ids)
+                        else:
+                            logits = (evicting_forward(model, ids, kv_eviction, context_limit=context_limit) if kv_eviction is not None
+                                      else _forward(model,ids,torch.ones_like(ids,dtype=torch.bool)))
                     predicted = list(raw)
                     for index in query:predicted[index] = int(logits[0,index-1].argmax())
                 else:
+                    question = {}                 # Attention Matching compacts only the context before the question
+                    if kv_eviction is not None and kv_eviction.startswith('am_'):
+                        from .kv_compact_am import context_length
+                        question = dict(context_length=context_length(row, raw[:prompt_length], tokenizer))
                     generated = generate(model,ids[:,:prompt_length],max_new_tokens=count,
-                        context_limit=context_limit,device=device)
+                        context_limit=context_limit,device=device,**question)
                     if verified:
                         verification = {key: generated[key] for key in counts}
+                    cache = generated.get('cache')
                     suffix = generated['sequences'][0, prompt_length:].tolist()
                     predicted = (tokenizer.decode(suffix,skip_special_tokens=skip_special_tokens)
                                  if metric.startswith('ruler_') else suffix)
                 if journal is not None:
                     journal.append(dict(index=slot,prediction=predicted,reference=reference,
-                        query_indices=query, **({'verification': verification} if verified else {})))
+                        query_indices=query, **({'verification': verification} if verified else {}),
+                        **({'cache': cache} if learned else {})))
             if verified:
                 if (set(verification) != set(counts) or
                         any(type(value) is not int or value < 0 for value in verification.values())):
@@ -404,6 +470,8 @@ def evaluate_prepared(model, root, *, metric, max_new_tokens, context_limit, dev
                 for key in counts:
                     counts[key] += verification[key]
             predictions.append(predicted); references.append(reference); indices.append(query)
+            if learned:
+                caches.append(cache)
     finally:
         for module, training in modes:
             module.training = training
@@ -419,6 +487,9 @@ def evaluate_prepared(model, root, *, metric, max_new_tokens, context_limit, dev
             **({'verification': dict(method='native_same_padded_shape_argmax', **counts)}
                if verified else {}),
             'generation_length': generation_length,
+            **({'kv_eviction': eviction_settings(kv_eviction)} if kv_eviction is not None else {}),
+            **({'cache': {part: summarize_caches([c.get(part) for c in caches]) for part in ('prompt', 'end')}}
+               if learned else {}),
             'protocol': dict(max_new_tokens=max_new_tokens, context_limit=context_limit,
                              generation_length=generation_length, skip_special_tokens=skip_special_tokens),
             'demonstrates_bounded_inference_allocation': False,
@@ -455,6 +526,10 @@ def main(argv=None):
     task.add_argument('--row-stop', type=int)
     task.add_argument('--include-predictions', action='store_true')
     task.add_argument('--skip-special-tokens', action=argparse.BooleanOptionalAction, default=None)
+    task.add_argument('--kv-eviction', choices=('full', 'streaming_llm', 'h2o', 'tova', 'snapkv', 'h2o_paper', 'tova_paper',
+        'am_highest_attention_append', 'am_highest_attention_reserve', 'am_omp_append', 'am_omp_reserve',
+        'learned_cap576'))
+    loss.add_argument('--kv-eviction', choices=('learned_cap576',))
     for command in (loss, task):
         command.add_argument('--output', type=Path)
         progress = command.add_mutually_exclusive_group()
@@ -501,6 +576,8 @@ def main(argv=None):
                 dict(metric=args.metric,max_new_tokens=args.max_new_tokens,context_limit=args.context_limit,
                      generation_length=args.generation_length,skip_special_tokens=args.skip_special_tokens,
                      generation_strategy=resolved_strategy,generation_policy=args.generation_strategy))
+            if args.kv_eviction is not None:
+                protocol['kv_eviction'] = args.kv_eviction     # its own journal identity
             total = (math.ceil(len(data.tokens)/(args.batch_rows*args.context)) if args.command == 'loss'
                      else data.manifest['examples'])
             if args.command == 'task' and (args.row_start != 0 or args.row_stop is not None):
@@ -517,7 +594,7 @@ def main(argv=None):
                 raise ValueError('Evaluation data identity differs from the expected corpus')
             result = heldout_nll(model, corpus,
                                  batch_rows=args.batch_rows, context=args.context,
-                                 device=args.device,journal=journal)
+                                 device=args.device,journal=journal,kv_eviction=args.kv_eviction)
         else:
             result = evaluate_prepared(model, args.data, metric=args.metric,
                 max_new_tokens=args.max_new_tokens, context_limit=args.context_limit,
@@ -525,7 +602,7 @@ def main(argv=None):
                 generation_length=args.generation_length, expected_data_identity=args.expected_data_identity,
                 generation_strategy=args.generation_strategy,journal=journal,
                 row_start=args.row_start, row_stop=args.row_stop,
-                include_predictions=args.include_predictions)
+                include_predictions=args.include_predictions, kv_eviction=args.kv_eviction)
         result['checkpoint'] = checkpoint_report(args.checkpoint, checkpoint, model)
         result['evaluator'] = evaluator
         result['runtime'] = runtime
