@@ -1,0 +1,10 @@
+{
+ "id": "data/qwen-ruler-pilot",
+ "kind": "data",
+ "producer": "qwen_retokenize",
+ "source": "@data:posttrain-v1/data/joint-s100",
+ "about": "The 24,960 RULER rows of the pilot corpus, in stored order, re-tokenized for Qwen3-1.7B-Base; only the answer tokens are supervised.",
+ "content_digests": {
+  "qwen-ruler-pilot/train": "102e90314727059092fa5ff221d61451f552d719ceddef4bcaa7dfb042552cc7"
+ }
+}

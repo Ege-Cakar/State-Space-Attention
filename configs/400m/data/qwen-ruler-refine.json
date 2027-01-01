@@ -1,0 +1,12 @@
+{
+ "id": "data/qwen-ruler-refine",
+ "kind": "data",
+ "producer": "qwen_retokenize",
+ "source": "@data:refine-allfresh/data/joint-s100",
+ "fresh_manifest": "@data:refine-allfresh/data/data_manifest.json",
+ "pilot": "@data:posttrain-v1/data/joint-s100",
+ "about": "The 99,840 RULER rows (7,680 per task) of the refinement corpus, new against the pilot corpus (its freshness audit is checked first), re-tokenized for Qwen3-1.7B-Base.",
+ "content_digests": {
+  "qwen-ruler-refine/train": "0ab80e767f4d3eabb6c152a6da453f2e0c2b2382b510bf5a7ca32ec2f2284870"
+ }
+}

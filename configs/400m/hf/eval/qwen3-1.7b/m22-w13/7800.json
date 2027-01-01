@@ -1,0 +1,16 @@
+{
+ "id": "hf/eval/qwen3-1.7b/m22-w13/7800",
+ "kind": "hf_eval",
+ "mode": "transfer",
+ "tests": "@data:qwen-ruler-test/tests.json",
+ "reader": [
+  "Qwen/Qwen3-1.7B",
+  "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+ ],
+ "scorer": "hf/train/qwen3-1.7b-base/m22-w13/stage2",
+ "scorer_step": 6240,
+ "env": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "about": "The 7,800-update Qwen3-1.7B-Base scorer, with its own embeddings, on post-trained Qwen3-1.7B with no training."
+}

@@ -31,8 +31,9 @@ def atomic_json(path, value):
 
 def _write(root, rows, vocab_size, provenance, supervised):
     root = Path(root)
-    if not 1 < vocab_size <= 65536:
-        raise ValueError('The uint16 corpus format requires vocabulary size 2..65536')
+    if not 1 < vocab_size <= 2**32:
+        raise ValueError('The corpus format requires vocabulary size 2..2**32')
+    wide = vocab_size > 65536                # uint32 tokens, declared in the manifest; uint16 corpora are unchanged
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise FileExistsError(f'Output must be empty: {root}')
@@ -58,7 +59,7 @@ def _write(root, rows, vocab_size, provenance, supervised):
                 if not valid.any() or (labels[valid] < 0).any() or (labels[valid] >= vocab_size).any():
                     raise ValueError('Invalid or empty supervised labels')
                 labels.astype('<i4').tofile(handles['labels.bin'])
-            ids.astype('<u2').tofile(handles['tokens.bin'])
+            ids.astype('<u4' if wide else '<u2').tofile(handles['tokens.bin'])
             count += len(ids); examples += 1
             np.array([count], dtype='<u8').tofile(handles['offsets.bin'])
         for f in handles.values():
@@ -69,6 +70,8 @@ def _write(root, rows, vocab_size, provenance, supervised):
                     examples=examples, vocab_size=vocab_size, provenance=provenance,
                     files={name: dict(bytes=(root/name).stat().st_size, sha256=file_hash(root/name))
                            for name in files})
+    if wide:
+        manifest['token_dtype'] = '<u4'
     atomic_json(root / 'manifest.json', manifest)
     return manifest
 
@@ -94,7 +97,9 @@ class TokenCorpus:
             if p.stat().st_size != info['bytes'] or (verify and file_hash(p) != info['sha256']):
                 raise ValueError(f'Corpus size/hash mismatch: {name}')
         self.identity = fingerprint(self.manifest)
-        self.tokens = np.memmap(self.root / 'tokens.bin', mode='r', dtype='<u2')
+        if self.manifest.get('token_dtype', '<u2') not in ('<u2', '<u4'):
+            raise ValueError('Unsupported token dtype')
+        self.tokens = np.memmap(self.root / 'tokens.bin', mode='r', dtype=self.manifest.get('token_dtype', '<u2'))
         self.offsets = np.memmap(self.root / 'offsets.bin', mode='r', dtype='<u8')
         if len(self.tokens) != self.manifest['tokens'] or self.offsets[-1] != len(self.tokens):
             raise ValueError('Corpus length mismatch')

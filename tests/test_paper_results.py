@@ -21,8 +21,18 @@ def test_configs_exist():
     assert named - known == set()
 
 
+TABLES = (  # the paper's table labels, in the paper's order
+    'scaling', 'posttraining_final', 'scorer-transfer-400m', 'scorer-transfer-7800', 'cued', 'khop_3m', 'khop_lr', 'khop',
+    'retention', 'laLTE', 'ssa_variants', 'ssa_hybrids', '400m_state', '400m_training_budget', 'khop_exact',
+    'equal_recovery_pilot', 'scorer_capacity_pilot', 'scorer_capacity_refinement', 'scorer_capacity_ruler',
+    'posttraining_task_forgetting', 'posttraining_language_forgetting', '400m_khop_progress', 'ablations', 'eviction', 'dms',
+    'haystack', 'forced_window', 'distance_cap', 'window_size', 'cost_runs', 'cost_grid', 'cost_train_400m',
+    'cost_soft_prompt', 'cost_memory', 'inference_scaling', 'mkvt_pretrain', 'mkvt_schedule', 'onset', 'mkvt_ssa')
+
+
 def test_every_table_has_rows():
-    assert {int(r['table']) for r in ROWS} == set(range(1, 38))
+    assert len(TABLES) == 39 and {r['table'] for r in ROWS} == {'tab:'+t for t in TABLES}
+    assert [t for t in dict.fromkeys(r['table'] for r in ROWS)] == ['tab:'+t for t in TABLES]   # rows in the paper's order
 
 
 def printed(reported):

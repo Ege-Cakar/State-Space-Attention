@@ -1,0 +1,7 @@
+{
+ "id": "hf/eval/qwen3-1.7b-base/full-attention",
+ "kind": "hf_eval",
+ "mode": "full_context",
+ "suite": "extra59",
+ "about": "Qwen3-1.7B-Base with full attention and no training on the 26 RULER test sets of suite extra59, each prompt decoded from the 400M tokenization and re-encoded for Qwen (needle_task/slm/qwen_full_context_eval.py)."
+}

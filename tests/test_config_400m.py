@@ -12,12 +12,12 @@ sys.path.insert(0, str(ROOT/'experiments'))
 import config_400m as C  # noqa: E402
 
 DATA = '/DATA'  # derivation only builds paths; nothing is read from here
-TRAIN = [i for i in C.ids() if C.load(i)['kind'] in ('pretrain', 'posttrain')]
+TRAIN = [i for i in C.ids() if C.load(i)['kind'] in ('pretrain', 'posttrain', 'hf_train')]
 
 
 def test_inventory():
     kinds = [C.load(i)['kind'] for i in C.ids()]
-    assert {k: kinds.count(k) for k in set(kinds)} == dict(data=15, pretrain=8, posttrain=79, eval=75, diagnostic=28)
+    assert {k: kinds.count(k) for k in set(kinds)} == dict(data=18, pretrain=8, posttrain=81, eval=78, diagnostic=28, hf_train=4, hf_eval=9)
 
 
 @pytest.mark.parametrize('id', TRAIN)
@@ -238,7 +238,7 @@ def test_removed_pointer_fields_and_recorded_digests():
         digests = C.load(id).get('content_digests', {})
         assert bool(digests) == (id != 'data/tinystories')
         assert all(k.split('/')[0] == id.split('/')[1] and re.fullmatch('[0-9a-f]{64}', v) for k, v in digests.items())
-    assert sum(len(C.load(i).get('content_digests', {})) for i in C.ids() if i.startswith('data/')) == 196
+    assert sum(len(C.load(i).get('content_digests', {})) for i in C.ids() if i.startswith('data/')) == 224  # 196 + 28 Qwen corpora
 
 
 def test_data_steps_end_with_verification(tmp_path):
@@ -300,7 +300,8 @@ def test_chain_of_a_frozen_extra880_evaluation():
                *[f'posttrain/khop/ssa-frozen/{s}' for s in ('original', 'fresh', 'extra880')]]
     assert {i for i in need if not i.startswith('data/')} == {*trained, 'posttrain/khop/ssa-trainable/fresh', target}
     assert need['posttrain/khop/ssa-trainable/fresh'] == 'plan' and {need[i] for i in trained} == {'done'}
-    assert {i for i in need if i.startswith('data/')} == {i for i in C.ids() if i.startswith('data/') and 'haystack' not in i}-{'data/khop-monitor'}
+    assert {i for i in need if i.startswith('data/')} == {i for i in C.ids() if i.startswith('data/') and not any(
+        s in i for s in ('haystack', 'qwen-ruler'))}-{'data/khop-monitor'}
 
 
 def test_chain_of_a_pilot_and_of_all():

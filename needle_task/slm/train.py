@@ -29,6 +29,8 @@ from .staged_refinement import (is_refinement, validate_config as validate_refin
     checkpoint_state, freeze_boundary, before_update, after_update)
 from . import scorer_refinement  # Sep 25 frozen-reader runs; dispatched on their own initialization marker
 from . import rebuttal_ablation  # component ablations; dispatched on their own protocol marker
+from . import scorer_retrofit  # Transformer scorer retrofit; dispatched on its own initialization marker
+from . import qwen_retrofit  # Qwen3 scorer retrofit; dispatched on its own initialization marker
 from .context_loss import validate_context_loss, context_task_flags, mixed_cross_entropy
 from .matched_continuation import is_matched, schedule_fraction
 from .baseline_lr_ablation import validate_optimizer_scales as validate_baseline_scales
@@ -112,6 +114,10 @@ def validate_run(cfg):
         validate_refinement(cfg)
     elif scorer_refinement.is_refinement(cfg):
         scorer_refinement.validate_config(cfg)
+    elif scorer_retrofit.is_retrofit(cfg):
+        scorer_retrofit.validate_config(cfg)
+    elif qwen_retrofit.is_qwen(cfg):
+        qwen_retrofit.validate_config(cfg)
     elif is_continuation(cfg):
         if cfg['stage'] != 'finetune' or cfg['soft_fraction'] != 0:
             raise ValueError('Continuation requires hard-only task training')
@@ -306,10 +312,12 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
     if cfg['precision']=='bfloat16' and (device.type!='cuda' or not torch.cuda.is_bf16_supported()):
         raise ValueError('Production bfloat16 requires a supported CUDA device')
     autocast = lambda: torch.autocast('cuda', dtype=torch.bfloat16) if cfg['precision']=='bfloat16' else nullcontext()
-    if cfg['stage']=='finetune' and not (resume or init_checkpoint):
+    if cfg['stage']=='finetune' and not (resume or init_checkpoint or qwen_retrofit.is_qwen(cfg)):  # Qwen weights come from Hugging Face
         raise ValueError('Fine-tuning requires a pretrained checkpoint')
     if resume and init_checkpoint:
         raise ValueError('Resume and fine-tuning initialization are distinct operations')
+    if qwen_retrofit.is_continuation(cfg) and not (resume or init_checkpoint):
+        raise ValueError('A Qwen retrofit continuation starts from its parent checkpoint')
     corpus = (TokenCorpus if cfg['stage']=='pretrain' else ExampleCorpus)(cfg['data'], verify=rank==0)
     validate_fresh_corpus(corpus,cfg)
     if expected_corpus_identity is not None and corpus.identity != expected_corpus_identity:
@@ -382,6 +390,14 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
             validate_continuation_parent(parent_weights, cfg)
             parent.update(stage='finetune', identity=parent_weights['identity'],
                           config_identity=fingerprint(parent_weights['config']))
+        if scorer_retrofit.is_retrofit(cfg):
+            scorer_retrofit.validate_parent(parent_weights, cfg)
+            parent.update(stage='finetune', identity=parent_weights['identity'],
+                          config_identity=fingerprint(parent_weights['config']))
+        if qwen_retrofit.is_continuation(cfg):    # a finished first-stage run
+            qwen_retrofit.validate_parent(parent_weights, cfg)
+            parent.update(stage='finetune', identity=parent_weights['identity'],
+                          config_identity=fingerprint(parent_weights['config']))
     if expected_parent_sha256 is not None and (parent or {}).get('sha256') != expected_parent_sha256:
         raise ValueError('Parent checkpoint SHA256 differs from the expected plan')
     source = source_identity()
@@ -410,10 +426,16 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
         dist.barrier()
     intent = json.loads((output/'intent.json').read_text())
     random.seed(cfg['seed']); np.random.seed(cfg['seed']); torch.manual_seed(cfg['seed'])
-    model = make_model(cfg['model']).to(device)
+    model = (qwen_retrofit.make_model(cfg) if qwen_retrofit.is_qwen(cfg) else make_model(cfg['model'])).to(device)
     offset = learned.update_offset(cfg)    # DCP/DMS: cumulative post-training updates before this stage
     initial_optimizer, initial_hard_steps = None, 0
-    if init_checkpoint:
+    if init_checkpoint and scorer_retrofit.is_retrofit(cfg):
+        scorer_retrofit.load_parent(model, parent_weights, cfg)
+        del parent_weights
+    elif init_checkpoint and qwen_retrofit.is_continuation(cfg):
+        qwen_retrofit.load_checkpoint(model, parent_weights)     # the parent's trained scorer on the same frozen reader
+        del parent_weights
+    elif init_checkpoint:
         a, b = json.loads(json.dumps(parent_weights['config']['model'])), json.loads(json.dumps(cfg['model']))
         if cfg['protocol'].get('attention_window_policy') == PROFILE:
             normalize_transfer(parent_weights['config'], cfg, a, b)
@@ -454,6 +476,7 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
         del parent_weights
     configure_trainable(model, cfg, completed_steps=0)
     scorer_refinement.configure_trainable(model, cfg)
+    scorer_retrofit.configure_trainable(model, cfg)
     opt = cfg['optimizer']
     yes, no = [], []
     decay_names = None
@@ -483,7 +506,8 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
     content_tokens = 0 if corpus.content_offsets is not None else None
     history, buffer = [], []
     if ck:
-        model.load_state_dict(ck['model'], strict=True); optimizer.load_state_dict(ck['optimizer'])
+        (qwen_retrofit.load_checkpoint(model, ck) if qwen_retrofit.is_qwen(cfg) else model.load_state_dict(ck['model'], strict=True))
+        optimizer.load_state_dict(ck['optimizer'])
         optimizer_scales(optimizer,cfg,initialize=False)
         validate_optimizer_scales(optimizer,cfg)
         validate_baseline_scales(optimizer,cfg)
@@ -500,13 +524,14 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
         checkpoint_state(model, cfg, completed_steps=step)
     if ck and rank == 0:
         scorer_refinement.verify_frozen(model, cfg)
+        scorer_retrofit.verify_frozen(model, cfg)
     model.train(); output.mkdir(parents=True, exist_ok=True)
     args = (recovery_args(cfg['ssa_training']['recovery'], cfg) if cfg['ssa_training'] is not None
             and cfg['ssa_training']['recovery'] is not None else None)
     provenance = dict(source=source, corpus=corpus.identity, corpus_manifest=corpus.manifest,
                       parent=parent, world_size=world,
-                      parameter_count=parameter_count(cfg['model']))
-    if scorer_refinement.is_refinement(cfg):  # the frozen-reader runs also recorded the trainable count
+                      parameter_count=qwen_retrofit.parameter_count(model) if qwen_retrofit.is_qwen(cfg) else parameter_count(cfg['model']))
+    if scorer_refinement.is_refinement(cfg) or scorer_retrofit.is_retrofit(cfg):  # the frozen-reader runs also recorded the trainable count
         provenance['parameter_count'] = dict(provenance['parameter_count'],
             trainable=sum(p.numel() for p in model.parameters() if p.requires_grad))
     if cadence:
@@ -522,12 +547,16 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
     def checkpoint():
         started = time.monotonic()
         states = gather(dict(rng=rng_state(), recovery_buffer=buffer))
-        payload = dict(config=cfg, identity=identity, model=model.state_dict(), optimizer=optimizer.state_dict(),
+        payload = dict(config=cfg, identity=identity,
+            model=qwen_retrofit.scorer_state(model) if qwen_retrofit.is_qwen(cfg) else model.state_dict(), optimizer=optimizer.state_dict(),
             step=step, tokens=tokens, input_tokens=input_tokens, content_tokens=content_tokens,
             total_steps=total_steps, examples=examples, hard_steps=hard_steps, window_rows=window_rows,
             rank_states=states, history=history, provenance=provenance, wandb_id=wandb_id)
         if rank==0:
             scorer_refinement.verify_frozen(model, cfg)
+            scorer_retrofit.verify_frozen(model, cfg)
+            if qwen_retrofit.is_qwen(cfg):       # scorer-only checkpoint; the reader is identified by revision and hash
+                payload[qwen_retrofit.KEY] = qwen_retrofit.verify_frozen(model, cfg, rehash=step == total_steps)
             refinement = checkpoint_state(model, cfg, completed_steps=step)
             if refinement is not None:
                 payload['refinement'] = refinement
@@ -599,13 +628,17 @@ def train(cfg, output, *, device, resume=False, init_checkpoint=None, stop_after
                 with autocast():
                     policy = cfg['ssa_training']
                     distill = bool(policy and policy['distill_weight'] and not is_hard)
+                    picked = None
                     if distill:
                         from experiments.token_train import anneal_logw, annealed_attention_mass
                         logits, mem, _, _, scores = model(ids, attention_mask=mask, phase=phase,
                                                         grad_checkpoint=cfg['grad_checkpoint'], return_aux=True)
                     else:
-                        logits = model(ids, attention_mask=mask, phase=phase, grad_checkpoint=cfg['grad_checkpoint'])
-                    if context_policy:
+                        with qwen_retrofit.supervised_positions(model, labels, cfg) as picked:   # None unless the Qwen option is on
+                            logits = model(ids, attention_mask=mask, phase=phase, grad_checkpoint=cfg['grad_checkpoint'])
+                    if picked is not None:
+                        losses = qwen_retrofit.supervised_cross_entropy(logits, labels, *picked)
+                    elif context_policy:
                         eligible = torch.as_tensor(context_flags[(examples+row+np.arange(ids.size(0))) % len(context_flags)], device=device)
                         losses, text_loss, text_targets = mixed_cross_entropy(logits, ids, labels, mask, eligible, global_rows=rows)
                         language_sum += text_loss.detach().double()

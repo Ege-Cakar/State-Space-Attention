@@ -1,0 +1,14 @@
+{
+ "id": "hf/eval/qwen3-1.7b/full-attention",
+ "kind": "hf_eval",
+ "mode": "baseline",
+ "tests": "@data:qwen-ruler-test/tests.json",
+ "reader": [
+  "Qwen/Qwen3-1.7B",
+  "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+ ],
+ "env": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "about": "Post-trained Qwen3-1.7B with full attention (bfloat16, transformers' greedy generation) on the 26 Qwen-tokenized RULER test sets."
+}

@@ -17,6 +17,9 @@ def load_task_names(corpus, cfg):
     initialization=cfg['protocol'].get('initialization')
     equal_pilot=(initialization=='completed_pretrain_equal_recovery_v1' and cfg['stage']=='finetune'
         and cfg['family']=='multitask' and cfg['protocol'].get('family_recovery_quota') is True)
+    from .scorer_retrofit import is_retrofit  # the Transformer scorer retrofit and its continuation: the equal pilot's quota
+    equal_pilot = equal_pilot or (is_retrofit(cfg) and cfg['stage']=='finetune'
+        and cfg['family']=='multitask' and cfg['protocol'].get('family_recovery_quota') is True)
     if (cfg['model']['architecture'] != 'ssa' or (not equal_pilot and initialization !=
             'completed_finetune_staged_refinement_v1')):
         raise ValueError('Task recovery diagnostics require explicit staged SSA refinement')

@@ -9,9 +9,10 @@ python experiments/config_400m.py run-chain ID|all --data-dir D --output-dir O [
 python experiments/config_400m.py verify-data DATA_ID --data-dir D
 
 Data product data/NAME is written to D/NAME/. Training config ID writes O/ID/: pretraining O/ID/run/,
-post-training O/ID/plan/ (manifest) and O/ID/runs/NAME/ (checkpoints). A post-training config is
-derived at run time from its parent's final checkpoint, O/<parent id>/..., with the library builder its
-config names; every pin (parent hash, reader hash, corpus identities) is computed from those files.
+post-training O/ID/plan/ (manifest) and O/ID/runs/NAME/ (checkpoints), a Hugging Face reader's scorer (hf_train)
+O/ID/config.json, O/ID/plan.json and O/ID/run/. A post-training config is derived at run time from its parent's
+final checkpoint, O/<parent id>/..., with the library builder its config names; every pin (parent hash, reader hash,
+corpus identities) is computed from those files.
 run-chain runs a config after every config it depends on (see configs/400m/README.md), skipping complete ones.
 SIGUSR1, SIGTERM or Ctrl-C stops run and run-chain after the running step (a trainer checkpoints first): exit 75, rerun to resume.
 """
@@ -195,6 +196,14 @@ def derive(c, parent, pins, *, data_dir, wandb, reference=None):
         cfg = (hay._continued(parent, *corpus, name, pins['reader']) if a['start'] == 'continue' else
                hay._expected(reference(a['reference']), *corpus, name, *((parent, pins['reader']) if a['start'] == 'khop' else ())))
         hay.validate_config(cfg)
+    elif b == 'scorer_retrofit':  # a fresh scorer on the frozen Transformer parent, with the recipe of a pilot derived here
+        from needle_task.slm.scorer_retrofit import pilot_config
+        cfg = pilot_config(chain(a['recipe'], data_dir, wandb), parent['model'], pins['reader'], a['layout'])
+        cfg['wandb'] = parent['wandb'] and dict(parent['wandb'], name=name)
+    elif b == 'scorer_retrofit_continue':
+        from needle_task.slm.scorer_retrofit import continuation_config
+        cfg = continuation_config(parent, data(a['data']))
+        if name: cfg['wandb']['name'] = name
     else:
         raise ValueError('Unknown builder '+b)
     for key, value in c.get('overrides', {}).items(): _set(cfg, key, value)
@@ -213,6 +222,24 @@ def pretrain_config(c, *, data_dir, wandb):
                 wandb=dict(wandb, name=run_name(c['id'])))
 
 
+def hf_config(c, *, data_dir, wandb, parent=None):
+    """The run config of hf_train config c: the first stage from the recipe of a pilot derived here and the recorded
+    reader settings (inputs/), the second from its parent's run config. W&B: wandb for a first stage, else the parent's."""
+    from needle_task.slm import qwen_retrofit as qr
+    a, name = c['args'], run_name(c['id'])
+    if c['builder'] == 'qwen_retrofit':
+        reader = dict(_input(a['reader']), mem_chunks=a['layout'][0], window_chunks=a['layout'][1])
+        cfg = qr.pilot_config(chain(a['recipe'], data_dir), reader, a['scorer'], resolve(a['data'], data_dir), a['context'])
+        cfg['wandb'] = wandb and dict(wandb, name=name)
+    elif c['builder'] == 'qwen_retrofit_continue':
+        cfg = qr.continuation_config(parent, resolve(a['data'], data_dir))
+        cfg['wandb'] = parent['wandb'] and dict(parent['wandb'], name=name)
+    else:
+        raise ValueError('Unknown builder '+c['builder'])
+    cfg['micro_batch_size'] = c['resources']['micro_batch_size']
+    return cfg
+
+
 def chain(id, data_dir, wandb=None, memo=None):
     """Derive a config from the stored pretraining configs down the DAG, with placeholder pins (tests)."""
     from needle_task.slm.config import fingerprint
@@ -221,6 +248,9 @@ def chain(id, data_dir, wandb=None, memo=None):
     c, wandb = load(id), wandb or dict(project=None, entity=None, mode='offline')
     if c['kind'] == 'pretrain':
         memo[id] = pretrain_config(c, data_dir=data_dir, wandb=wandb); return memo[id]
+    if c['kind'] == 'hf_train':
+        memo[id] = hf_config(c, data_dir=data_dir, wandb=wandb, parent=c.get('parent') and chain(c['parent'], data_dir, wandb, memo))
+        return memo[id]
     parent = chain(c['parent'], data_dir, wandb, memo)
     pins = dict(reader=fingerprint(['reader', c['parent']]), parent_corpus=fingerprint(['corpus', parent['data']]),
                 corpus=lambda ref: fingerprint(['corpus', resolve(ref, data_dir)]))
@@ -233,7 +263,7 @@ def chain(id, data_dir, wandb=None, memo=None):
 def _checkpoint(id, output_dir):
     """The final checkpoint of training config id."""
     out = Path(output_dir).resolve()/id
-    return out/'run'/'latest.pt' if load(id)['kind'] == 'pretrain' else out/'runs'/run_name(id)/'latest.pt'
+    return out/'run'/'latest.pt' if load(id)['kind'] in ('pretrain', 'hf_train') else out/'runs'/run_name(id)/'latest.pt'
 
 
 def _warn(c, gpus, micro_batch):
@@ -264,8 +294,15 @@ def plan(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, 
         return _data_steps(c, data, step, py, ruler_root, tokenizer, need)+check
     if c['kind'] == 'eval' and 'tests' in c:
         return _decoded_eval_steps(c, data, out, step, py, tokenizer, need)
+    if c['kind'] == 'eval' and 'transfer' in c:
+        return [step(py+[ROOT/'experiments'/'config_400m.py', 'evaluate-transfer', id, '--index', i, '--output-dir', out], **c.get('env', {}))
+                for i, result in _transfer_results(c, out) if not _transfer_written(c, out, result)]
     if c['kind'] == 'eval':
         return _eval_steps(c, data, out, step, py, tokenizer, need)
+    if c['kind'] == 'hf_eval':  # in the config's Python environment (python), when it names one
+        return [step(c.get('python', py)+[ROOT/'experiments'/'config_400m.py', 'evaluate-hf', id, '--index', i, '--data-dir', data,
+                                          '--output-dir', out], **c.get('env', {}))
+                for i, result in _hf_results(c, out) if not _hf_written(c, out, result)]
     if c['kind'] == 'diagnostic':
         return _diagnostic_steps(c, data, out, step, py, tokenizer, need)
     _warn(c, gpus, micro_batch)
@@ -292,6 +329,13 @@ def plan(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, 
                                *(['--retain-every', retain] if retain else []), *(['--stop-after', stop] if stop else [])],
                      # the runner stops this trainer through the file (see execute), never through torchrun
                      SSA_STOP_FILE=str(out/id/'runs'/'operations'/run_name(id)/'stop.json'), PET_SIGNALS_TO_HANDLE=TORCHRUN_SIGNALS)]
+    if c['kind'] == 'hf_train':
+        flags = ['--data-dir', data, '--output-dir', out, '--wandb-mode', wandb_mode, *(['--micro-batch', micro_batch] if micro_batch else []),
+                 *(['--wandb-project', wandb_project] if wandb_project else []), *(['--wandb-entity', wandb_entity] if wandb_entity else [])]
+        train = py+['-m', 'torch.distributed.run', '--standalone', f'--nproc-per-node={nproc}', ROOT/'experiments'/'config_400m.py']
+        return [step(py+[ROOT/'experiments'/'config_400m.py', 'build-hf', id, *flags]),
+                step(train+['train-hf', id, '--output-dir', out, *(['--resume'] if (out/id/'run'/'latest.pt').exists() else [])],
+                     SSA_STOP_FILE=str(out/id/'operations'/'stop.json'), PET_SIGNALS_TO_HANDLE=TORCHRUN_SIGNALS, **c.get('env', {}))]
     raise ValueError('Unknown config kind')
 
 
@@ -459,6 +503,82 @@ def evaluate_evicted(id, index, output_dir, null_id=None):
     importlib.import_module('needle_task.slm.'+wrapper).main()
 
 
+def _ruler_specs(suite):
+    """The RULER test sets of an evaluation suite."""
+    return [s for s in _suite(suite) if s['kind'] == 'task' and s['metric'].startswith('ruler_')]
+
+
+def _transfer_results(c, out):
+    """(index, result) of every cell a transfer evaluation (eval config with 'transfer') writes."""
+    return [(i, out/c['id']/f'{i:03d}.json') for i in c['indices']]
+
+
+def _transfer_written(c, out, result):
+    """Whether a transfer result exists; SystemExit when it records other checkpoints or embeddings than its config."""
+    if not result.exists(): return False
+    expected = dict(scorer_source=str(_checkpoint(c['train'], out)), reader=str(_checkpoint(c['transfer']['reader'], out)),
+                    embeddings=c['transfer']['embeddings'])
+    found = {k: json.loads(result.read_text())['transfer'][k] for k in expected}
+    if found != expected: raise SystemExit(f'{result} records {found}, its config names {expected}: move it aside to rerun')
+    return True
+
+
+def evaluate_transfer(id, index, output_dir):
+    """One cell of transfer config id (scorer_transfer cell-400m): the scorer of the final checkpoint of c['train'] on the
+    reader of the final checkpoint of c['transfer']['reader'], on that stage's planned evaluation `index`."""
+    from needle_task.slm.data import file_hash
+    from needle_task.slm.scorer_transfer import main as transfer
+    c, out = load(id), Path(output_dir).resolve()
+    ssa, reader = _checkpoint(c['train'], out), _checkpoint(c['transfer']['reader'], out)
+    transfer([str(a) for a in ('cell-400m', '--ssa', ssa, '--ssa-sha', file_hash(ssa), '--transformer', reader, '--transformer-sha',
+              file_hash(reader), '--embeddings', c['transfer']['embeddings'], '--plan', out/c['train']/'plan'/'manifest.json',
+              '--index', index, '--output-dir', out/id)])
+
+
+def _hf_suite(c):
+    """The suite whose RULER test sets hf_eval config c scores: its own, or the one its tests.json was prepared from."""
+    return c['suite'] if 'suite' in c else load('data/'+c['tests'][len('@data:'):].split('/')[0])['suite']
+
+
+def _hf_results(c, out):
+    """(index, result) of every RULER test set of hf_eval config c, indexed in label order as the evaluators index them."""
+    from needle_task.slm.qwen_full_context_eval import label
+    return [(i, out/c['id']/f'{name}.json') for i, name in enumerate(sorted(label(s) for s in _ruler_specs(_hf_suite(c))))]
+
+
+def _hf_written(c, out, result):
+    """Whether a result exists; SystemExit when a scorer's result records another checkpoint or step than its config."""
+    if not result.exists(): return False
+    if 'scorer' not in c: return True
+    r = json.loads(result.read_text())
+    found, expected = (r.get('checkpoint', r.get('scorer')), r.get('step', r.get('scorer_step'))), (str(_checkpoint(c['scorer'], out)), c['scorer_step'])
+    if found != expected: raise SystemExit(f'{result} records checkpoint {found}, its config names {expected}: move it aside to rerun')
+    return True
+
+
+def evaluate_hf(id, index, *, data_dir, output_dir):
+    """Test set `index` of hf_eval config id, by the evaluator its mode names; a scorer checkpoint is hashed here."""
+    import importlib
+    c, data, out = load(id), Path(data_dir).resolve(), Path(output_dir).resolve()
+    if c['mode'] == 'full_context':
+        from needle_task.slm import qwen_full_context_eval as full
+        return full.score(sorted(resolve(_ruler_specs(c['suite']), data), key=full.label)[index], out/id)
+    tests = ['--tests', resolve(c['tests'], data), '--index', index, '--output-dir', out/id]
+    if 'scorer' in c:
+        from needle_task.slm.data import file_hash
+        ck = _checkpoint(c['scorer'], out); scorer = [ck, file_hash(ck), c['scorer_step']]
+    model, revision = c.get('reader', (None, None))
+    module, argv = dict(
+        retrofit=lambda: ('qwen_retrofit_eval', ['--checkpoint', scorer[0], '--sha256', scorer[1], '--step', scorer[2]]),
+        baseline=lambda: ('scorer_transfer', ['baseline-qwen', '--reader-model', model, '--reader-revision', revision]),
+        transfer=lambda: ('scorer_transfer', ['set-qwen', '--scorer', scorer[0], '--scorer-sha', scorer[1], '--scorer-step', scorer[2],
+                                              '--reader-model', model, '--reader-revision', revision]),
+        gemma_baseline=lambda: ('gemma_transfer', ['--mode', 'baseline', '--gemma', model, '--gemma-revision', revision]),
+        gemma_transfer=lambda: ('gemma_transfer', ['--mode', 'transfer', '--gemma', model, '--gemma-revision', revision,
+                                                   '--scorer', scorer[0], '--scorer-sha', scorer[1], '--scorer-step', scorer[2]]))[c['mode']]()
+    importlib.import_module('needle_task.slm.'+module).main([str(a) for a in argv+tests])
+
+
 def _data_steps(c, data, step, py, ruler_root, tokenizer, need):
     out, name = data/c['id'].split('/', 1)[1], c['producer']
     nltk = dict(NLTK_DATA=str(data/'nltk-data'))
@@ -486,6 +606,13 @@ def _data_steps(c, data, step, py, ruler_root, tokenizer, need):
                               '--ruler', ruler(), '--stories', stories, '--tokenizer-path', tok(), '--output', out/'data'], **nltk)]
                 + [step(module+['generate', '--plan', plan_file, '--cell-index', i], **nltk) for i in range(c['cells'])]
                 + [step(module+['assemble', '--plan', plan_file], **nltk)])
+    if name == 'qwen_retokenize':  # RULER rows or test sets re-tokenized for Qwen3 (needle_task/slm/qwen_retrofit_data.py)
+        module, spec = py+['-m', 'needle_task.slm.qwen_retrofit_data'], data/f'{out.name}.spec.json'
+        if 'suite' in c:
+            return [step(module+['tests', '--suite', spec, '--output', out],
+                         {str(spec): json.dumps(resolve(_ruler_specs(c['suite']), data), indent=2)+'\n'})]
+        fresh = ['--fresh-manifest', resolve(c['fresh_manifest'], data), '--pilot', resolve(c['pilot'], data)] if 'fresh_manifest' in c else []
+        return [step(module+['train', '--source', resolve(c['source'], data), '--output', out/'train', *fresh])]
     if name == 'khop_haystack':  # k-hop inside 8K inputs: its spec names every input
         spec = data/f'{out.name}.spec.json'
         return [step(py+[ROOT/'experiments'/'slm'/'khop_haystack_data.py', '--spec', spec, '--tokenizer', tok(), '--output', out],
@@ -516,14 +643,16 @@ def _parent(c, output_dir):
 def build(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, wandb_entity=None, gpus=None,
           micro_batch=None):
     """Derive config id from its parent's checkpoint, check it against the recorded snapshot, build its plan."""
+    from needle_task.slm import scorer_retrofit as sr
     from needle_task.slm.data import ExampleCorpus
     from needle_task.slm.posttrain import build_posttraining
     from needle_task.slm.staged_refinement import reader_hash_from_checkpoint, validate_parent
     c, data, out = load(id), Path(data_dir).resolve(), Path(output_dir).resolve()
     path, sha, ck = _parent(c, out)
     finetune = ck['config']['stage'] == 'finetune'
-    pins = dict(reader=reader_hash_from_checkpoint(ck) if finetune else None, parent_corpus=ck['provenance']['corpus'],
-                corpus=lambda ref: ExampleCorpus(resolve(ref, data), verify=True).identity)
+    reader = (sr.reader_sha256(ck, sr.pilot_marker(chain(c['args']['recipe'], data), c['args']['layout'], '0'*64))
+              if c['builder'] == 'scorer_retrofit' else reader_hash_from_checkpoint(ck) if finetune else None)  # the converted reader's
+    pins = dict(reader=reader, parent_corpus=ck['provenance']['corpus'], corpus=lambda ref: ExampleCorpus(resolve(ref, data), verify=True).identity)
     def reference(rid):
         manifest = json.loads((out/rid/'plan'/'manifest.json').read_text())
         return json.loads(Path(manifest['runs'][0]['config']).read_text())
@@ -532,7 +661,7 @@ def build(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None,
         print(f'NOTE: {id} keeps its parent\'s W&B destination {wandb}: stage contracts compare it with the parent.', file=sys.stderr)
     cfg = derive(c, ck['config'], pins, data_dir=data, wandb=wandb, reference=reference)
     if mask(cfg, data) != c['expect']: raise ValueError(f'{id}: derived config differs from its recorded snapshot')
-    if finetune: validate_parent(ck, cfg)
+    if finetune: (sr.validate_parent if sr.is_retrofit(cfg) else validate_parent)(ck, cfg)
     del ck
     if micro_batch is not None:
         _warn(c, None, micro_batch); cfg['micro_batch_size'] = micro_batch
@@ -547,6 +676,42 @@ def build(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None,
             raise ValueError(f'{destination} holds a different plan')
         return saved
     return build_posttraining(spec, destination)
+
+
+def build_hf(id, *, data_dir, output_dir, wandb_mode='offline', wandb_project=None, wandb_entity=None, micro_batch=None):
+    """Derive hf_train config id (a second stage from its parent's final checkpoint), check it against the recorded
+    snapshot and write O/ID/config.json, O/ID/plan.json (the identities the trainer checks) and the I/O policy."""
+    from needle_task.slm.config import fingerprint
+    from needle_task.slm.data import ExampleCorpus, atomic_json
+    from needle_task.slm.train import source_identity
+    c, data, out = load(id), Path(data_dir).resolve(), Path(output_dir).resolve()
+    path, sha, ck = _parent(c, out) if 'parent' in c else (None, None, None)
+    cfg = hf_config(c, data_dir=data, wandb=_wandb(wandb_mode, wandb_project, wandb_entity), parent=ck and ck['config'])
+    if mask(cfg, data) != c['expect']: raise ValueError(f'{id}: derived config differs from its recorded snapshot')
+    del ck
+    if micro_batch is not None:
+        _warn(c, None, micro_batch); cfg['micro_batch_size'] = micro_batch
+    plan = dict(config_identity=fingerprint(cfg), corpus_identity=ExampleCorpus(cfg['data'], verify=True).identity,
+                parent=path and dict(path=str(path), sha256=sha))
+    if (out/id/'plan.json').exists() and json.loads((out/id/'plan.json').read_text()) != plan:
+        raise ValueError(f'{out/id} holds a different plan')
+    (out/id/'operations').mkdir(parents=True, exist_ok=True)
+    atomic_json(out/id/'config.json', cfg); atomic_json(out/id/'plan.json', plan)
+    atomic_json(out/id/'operations'/'io-policy.json', dict(checkpoint_every=cfg['checkpoint_every'], metrics_every=5,
+        retain_every=c['resources']['retain_every'], output=str(out/id/'run'), config_identity=plan['config_identity'],
+        source_sha256=fingerprint(source_identity()), previous_source=None))
+    return plan
+
+
+def train_hf(id, output_dir, resume=False):
+    """One worker of hf_train config id (run under torchrun): the trainer with the plan that build-hf wrote."""
+    from needle_task.slm.train import main as train
+    out = Path(output_dir).resolve()/id; plan = json.loads((out/'plan.json').read_text())
+    argv = ['--config', out/'config.json', '--output', out/'run', '--device', 'cuda', '--io-policy', out/'operations'/'io-policy.json',
+            '--expected-config-identity', plan['config_identity'], '--expected-corpus-identity', plan['corpus_identity']]
+    if plan['parent']:
+        argv += ['--expected-parent-sha256', plan['parent']['sha256'], *([] if resume else ['--init-checkpoint', plan['parent']['path']])]
+    train([str(a) for a in argv+(['--resume'] if resume else [])])
 
 
 def data_mismatches(c, data_dir):
@@ -619,6 +784,9 @@ def deps(id):
         if 'reference' in c.get('args', {}): out.append((c['args']['reference'], 'plan'))  # reads its built config
     if c['kind'] == 'eval':  # a parent readout reads only the stage's manifest and the parent's checkpoint
         out.append((c['train'], 'plan' if c['step'] == 'parent' else 'done'))
+    if c['kind'] == 'eval' and 'transfer' in c: out.append((c['transfer']['reader'], 'done'))
+    if c['kind'] in ('hf_train', 'hf_eval'): out += [(c[k], 'done') for k in ('parent', 'scorer') if k in c]
+    if 'suite' in c: out += [(r, 'done') for r in _refs(_ruler_specs(c['suite']))]
     if c['kind'] == 'diagnostic':
         out += [(t, 'done') for ts in c.get('checkpoints', {}).values() for t in (ts if isinstance(ts, list) else [ts])]
     if c['kind'] == 'diagnostic': out += [(e, 'done') for e in c.get('evaluations', {}).values()]
@@ -661,6 +829,10 @@ def status(id, need, *, data_dir, output_dir, accept=False):
         return not left, note
     if c['kind'] == 'eval' and 'tests' in c:
         results = _decoded_results(c, out); left = sum(not _decoded_written(c, out, *r) for r in results)
+        return not left, f'{left} of {len(results)} results to write' if left else ''
+    if c['kind'] == 'hf_eval' or c['kind'] == 'eval' and 'transfer' in c:
+        results, written = (_hf_results(c, out), _hf_written) if c['kind'] == 'hf_eval' else (_transfer_results(c, out), _transfer_written)
+        left = sum(not written(c, out, r) for _, r in results)
         return not left, f'{left} of {len(results)} results to write' if left else ''
     if c['kind'] == 'eval':
         results = _eval_results(c, out); left = sum(not _written(c, out, *r) for r in results)
@@ -739,12 +911,12 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('list'); sub.add_parser('show').add_argument('id')
-    for name in ('run', 'run-chain', 'build'):
+    for name in ('run', 'run-chain', 'build', 'build-hf'):
         q = sub.add_parser(name); q.add_argument('id', help='a config id'+(', or all' if name == 'run-chain' else ''))
         q.add_argument('--data-dir', required=True); q.add_argument('--output-dir', required=True)
         q.add_argument('--wandb-mode', default='offline'); q.add_argument('--wandb-project'); q.add_argument('--wandb-entity')
         q.add_argument('--gpus', type=int); q.add_argument('--micro-batch', type=int)
-        if name != 'build':
+        if name not in ('build', 'build-hf'):
             q.add_argument('--ruler-root'); q.add_argument('--hola-root')
             q.add_argument('--tokenizer'); q.add_argument('--dry-run', action='store_true')
             q.add_argument('--accept-data-mismatch', action='store_true',
@@ -755,6 +927,10 @@ def main(argv=None):
     q = sub.add_parser('check-checkpoint'); q.add_argument('id'); q.add_argument('--output-dir', required=True)
     q = sub.add_parser('evaluate-evicted'); q.add_argument('id'); q.add_argument('--index', type=int, required=True)
     q.add_argument('--output-dir', required=True); q.add_argument('--null-id', type=int)
+    q = sub.add_parser('train-hf'); q.add_argument('id'); q.add_argument('--output-dir', required=True); q.add_argument('--resume', action='store_true')
+    for name in ('evaluate-transfer', 'evaluate-hf'):
+        q = sub.add_parser(name); q.add_argument('id'); q.add_argument('--index', type=int, required=True)
+        q.add_argument('--output-dir', required=True); q.add_argument('--data-dir', required=name == 'evaluate-hf')
     a = p.parse_args(argv)
     if a.command == 'list':
         for id in ids(): print(id)
@@ -771,6 +947,15 @@ def main(argv=None):
         check_checkpoint(a.id, a.output_dir)
     elif a.command == 'evaluate-evicted':
         evaluate_evicted(a.id, a.index, a.output_dir, a.null_id)
+    elif a.command == 'build-hf':
+        build_hf(a.id, data_dir=a.data_dir, output_dir=a.output_dir, wandb_mode=a.wandb_mode, wandb_project=a.wandb_project,
+                 wandb_entity=a.wandb_entity, micro_batch=a.micro_batch)
+    elif a.command == 'train-hf':
+        train_hf(a.id, a.output_dir, a.resume)
+    elif a.command == 'evaluate-transfer':
+        evaluate_transfer(a.id, a.index, a.output_dir)
+    elif a.command == 'evaluate-hf':
+        evaluate_hf(a.id, a.index, data_dir=a.data_dir, output_dir=a.output_dir)
     else:
         options = {k: v for k, v in vars(a).items() if k not in ('command', 'id', 'dry_run')}
         if a.command == 'run': execute([(None, plan(a.id, **options))], a.dry_run)

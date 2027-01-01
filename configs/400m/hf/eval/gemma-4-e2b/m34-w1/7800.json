@@ -1,0 +1,31 @@
+{
+ "id": "hf/eval/gemma-4-e2b/m34-w1/7800",
+ "kind": "hf_eval",
+ "mode": "gemma_transfer",
+ "python": [
+  "uv",
+  "run",
+  "--no-project",
+  "--no-config",
+  "--python",
+  "3.11",
+  "--extra-index-url",
+  "https://download.pytorch.org/whl/cu128",
+  "--index-strategy",
+  "unsafe-best-match",
+  "--with-requirements",
+  "configs/400m/inputs/gemma-requirements.txt",
+  "python"
+ ],
+ "tests": "@data:qwen-ruler-test/tests.json",
+ "reader": [
+  "google/gemma-4-E2B",
+  "433813a669639fd7eaa83155828e9000ed357d53"
+ ],
+ "scorer": "hf/train/qwen3-1.7b-base/m34-w1/stage2",
+ "scorer_step": 6240,
+ "env": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "about": "The 7,800-update Qwen3-1.7B-Base scorer on Gemma 4 E2B across tokenizers, with no training: Gemma's global layers read the Gemma tokens covering the kept chunks."
+}

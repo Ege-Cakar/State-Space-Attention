@@ -1,18 +1,20 @@
 # 400M configs
 
 Every 400M run behind the paper's tables: the data it reads, the 8 pretraining runs, the 70
-post-training stages, the evaluations and the diagnostics run on trained checkpoints. One JSON file per config; its id is its path here without
-`.json` (e.g. `posttrain/khop/ssa-frozen/extra880`).
+post-training stages, the evaluations and the diagnostics run on trained checkpoints, and the scorer transfers (the
+400M scorer on a frozen Transformer, and scorers trained on Qwen3-1.7B-Base moved to Qwen3-1.7B and Gemma 4 E2B).
+One JSON file per config; its id is its path here without `.json` (e.g. `posttrain/khop/ssa-frozen/extra880`).
 
 | Directory | Contents |
 |---|---|
 | `data/` | Data products. `producer` names the library step that writes `D/<name>/`; `inputs` and `requires` name the products it reads; `content_digests` holds the content digest of each recorded corpus |
 | `pretrain/` | Pretraining runs: the complete `config` (data path and W&B are added at run time) |
-| `posttrain/` | Post-training stages: `pilot/`, `refine/`, `khop/<model>/{original,fresh,extra880}`, the component ablations `ablation/<arm>`, the DMS and DCP chains `{dms,dcp}/<stage>`, DCP's gamma calibration `dcp-calibration/gamma-<g>` and k-hop inside 8K inputs `haystack/<model>/<arm>` |
-| `eval/` | Evaluations: `eval/<stage>/<step>.json` scores `indices` of the stage's suite at `step` (`final`, `parent` or an update count). With `kv_eviction` (`eviction/`, `dms/`, `dcp/`) the cells are decoded under that cache-eviction policy and written to `O/<id>/`; with `tests` (`haystack/`) the config names its own test sets and decoder |
+| `posttrain/` | Post-training stages: `pilot/`, `refine/`, `khop/<model>/{original,fresh,extra880}`, the component ablations `ablation/<arm>`, the DMS and DCP chains `{dms,dcp}/<stage>`, DCP's gamma calibration `dcp-calibration/gamma-<g>`, k-hop inside 8K inputs `haystack/<model>/<arm>` and a new scorer on the frozen Transformer `scorer-retrofit/transformer-2k/m34-w1/{pilot,continue}` |
+| `eval/` | Evaluations: `eval/<stage>/<step>.json` scores `indices` of the stage's suite at `step` (`final`, `parent` or an update count). With `kv_eviction` (`eviction/`, `dms/`, `dcp/`) the cells are decoded under that cache-eviction policy and written to `O/<id>/`; with `tests` (`haystack/`) the config names its own test sets and decoder; with `transfer` (`scorer-transfer/`) the stage's scorer reads with the final checkpoint of `transfer.reader`, converted to an SSA reader, and the cells are written to `O/<id>/NNN.json` |
+| `hf/` | Scorers on Hugging Face readers. `hf/train/qwen3-1.7b-base/<layout>/stage{1,2}` (kind `hf_train`) train a new scorer on frozen Qwen3-1.7B-Base; `hf/eval/<model>/...` (kind `hf_eval`) score a model, with full attention or with a trained scorer (`scorer`, at `scorer_step`), on the 26 RULER test sets and write `O/<id>/<test set>.json`. `mode` names the evaluator; `python`, when present, the Python command the evaluation runs with |
 | `diagnostics/` | One script under `experiments/diagnostics/` run on finished checkpoints: `checkpoints` and `data` map the script's flags to training configs (their final checkpoint) and data products; complete when every file of `outputs` exists in `O/<id>/` |
 | `suites/` | Evaluation lists named by the stages (`evaluations`) |
-| `inputs/` | Builder inputs: the post-training data recipe, the pilot recipe and the SSA recovery policy |
+| `inputs/` | Builder inputs: the post-training data recipe, the pilot recipe, the SSA recovery policy, the recorded Qwen3-1.7B-Base reader settings and the Gemma environment's requirements |
 
 A post-training config names its `parent` config and a `builder` with `args` (and, for some pilots,
 explicit `overrides`). Its run config is derived from the parent's final checkpoint by the library
@@ -22,6 +24,13 @@ data paths written `@data:...`, sha256 pins written `<sha256>` and W&B written `
 derived config that differs from `expect`. `resources` holds the recorded GPU count and micro-batch
 (and `retain_every`, the checkpoint retention that keeps the `readouts`; `stop_after`, for a run that stops early on
 purpose and is complete at that update).
+
+An `hf_train` config has no pretrained parent in `pretrain/`: its first stage is built from the recipe of the pilot
+its `args.recipe` names, derived from the stored configs as `chain` derives it (so that pilot need not be trained), and
+the reader settings in `inputs/`; its second stage from the first stage's final checkpoint. `build-hf` writes
+`O/<id>/config.json` and `plan.json` (the config, corpus and parent identities the trainer checks), and the trainer
+writes `O/<id>/run/`. The retrofit onto the Transformer (`posttrain/scorer-retrofit/`) takes its recipe the same way
+and pins the hash of the converted reader.
 
 ## Chain
 
@@ -47,6 +56,11 @@ data/slimpajama-15b, data/language-test -> data/khop-haystack-filler -> data/kho
                                         -> data/khop-haystack-fresh-filler -> data/khop-haystack-fresh
 posttrain/refine/<model> -> posttrain/haystack/<model>/from-mixed -> from-mixed-continued
 posttrain/khop/<model>/extra880 -> posttrain/haystack/<model>/from-khop
+posttrain/khop/transformer-2k/extra880 -> posttrain/scorer-retrofit/transformer-2k/m34-w1/pilot -> continue
+posttrain/refine/ssa, posttrain/khop/transformer-2k/extra880 -> eval/scorer-transfer/transformer-2k/<embeddings>
+data/posttrain-v1 -> data/qwen-ruler-pilot, data/qwen-ruler-test;  data/refine-allfresh -> data/qwen-ruler-refine
+data/qwen-ruler-pilot -> hf/train/qwen3-1.7b-base/<layout>/stage1 -> stage2 (data/qwen-ruler-refine)
+  -> hf/eval/<model>/<layout>/7800 (data/qwen-ruler-test)
 ```
 
 An ablation arm is `pilot/ssa-equal-recovery` with one declared change (`args.ablation`). A DMS or DCP stage is the
@@ -119,7 +133,10 @@ Complete means:
 - pretraining and post-training: the final checkpoint has finished (`step == total_steps`; pretraining
   also `total_tokens`);
 - evaluation: every result exists and records the checkpoint and step its plan names, and its per-hop
-  sidecar scores that result. A result that records another checkpoint stops the chain.
+  sidecar scores that result. A result that records another checkpoint stops the chain. A transfer result must
+  record the two checkpoints and the embeddings its config names; an `hf_eval` result with a scorer must record
+  that scorer's final checkpoint and `scorer_step`;
+- `hf_train`: the final checkpoint `O/<id>/run/latest.pt` has finished.
 
 An incomplete config runs through `run`, so rerunning the chain resumes training and writes only the
 missing results. Corpus writers refuse a non-empty output: move a partial data product aside. Every config
@@ -137,3 +154,10 @@ status check rehashes every corpus of the chain (`data/slimpajama-15b` alone is 
 - `data/posttrain-v1` fetches public assets, including essays from their URLs; changed pages change the
   RULER examples and everything downstream, and the data check reports which corpora differ.
 - Recorded evaluations decoded with `full_prefix_recompute`; `posttrain evaluate` uses it for every suite here.
+  The 400M transfer cells and the Qwen scorer evaluations generate with checked drafts: a token drafted from a
+  key-value cache is kept only where one full forward of the prefix gives the same token. Gemma 4 E2B decodes with
+  its own cached loop, and the full-attention Qwen models with transformers' greedy generation.
+- `posttrain/scorer-retrofit/transformer-2k/m34-w1/continue` and `hf/train/qwen3-1.7b-base/*/stage2` (`note`): the
+  recorded runs stopped at their 1,560-update readout and resumed; these configs train straight through.
+- The `hf/eval/gemma-4-e2b/*` configs run in their own environment (`inputs/gemma-requirements.txt`, transformers
+  5.24.1), named by their `python` field; uv builds it on first use.

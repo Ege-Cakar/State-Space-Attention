@@ -21,6 +21,7 @@ from .config import fingerprint
 from .continuation import is_continuation, validate_parent as validate_continuation_parent
 from .staged_refinement import is_refinement
 from .scorer_refinement import is_refinement as is_scorer_refinement  # Sep 25 frozen-reader runs
+from . import scorer_retrofit
 from .data import ExampleCorpus, TokenCorpus, atomic_json, file_hash
 from .evaluate import _records
 from .suite import FAMILY_METRICS, RULER_METRICS, RULER_TASKS, evaluation_options, validate_evaluations
@@ -69,7 +70,10 @@ def run_config(config, parent):
     cfg = dict(copy.deepcopy(config), stage='finetune')
     if 'learned_eviction' not in cfg['protocol']:  # that chain declares its model: the parent's reader plus eviction gates
         cfg['model'] = copy.deepcopy(parent['model'])
-    if (is_continuation(cfg) or is_refinement(cfg) or is_scorer_refinement(cfg)) != (parent['stage'] == 'finetune'):
+    if scorer_retrofit.is_retrofit(cfg):  # the SSA model that reads with the Transformer parent's weights
+        cfg['model'] = scorer_retrofit.model_config(parent['model'], cfg['protocol'][scorer_retrofit.KEY], cfg['context'])
+    if (is_continuation(cfg) or is_refinement(cfg) or is_scorer_refinement(cfg)
+            or scorer_retrofit.is_retrofit(cfg)) != (parent['stage'] == 'finetune'):
         raise ValueError('Continuation protocol requires an explicitly declared fine-tune parent')
     reader = cfg['model']['reader']
     if cfg['protocol'].get('attention_window_policy') == PROFILE:

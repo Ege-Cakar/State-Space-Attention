@@ -1,0 +1,12 @@
+{
+ "id": "hf/eval/qwen3-1.7b-base/m22-w13/7800",
+ "kind": "hf_eval",
+ "mode": "retrofit",
+ "tests": "@data:qwen-ruler-test/tests.json",
+ "scorer": "hf/train/qwen3-1.7b-base/m22-w13/stage2",
+ "scorer_step": 6240,
+ "env": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "about": "The 7,800-update scorer on the Qwen3-1.7B-Base it trained with, on the 26 Qwen-tokenized RULER test sets (its checkpoint counts 6,240 updates of the second stage)."
+}
